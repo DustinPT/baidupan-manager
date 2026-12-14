@@ -6,12 +6,9 @@ on:
     tags: ["v*"]
 
 jobs:
-  publish:
-    name: 发布 PyPI 包
+  check:
+    name: 质量校验
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@v4
 
@@ -31,12 +28,28 @@ jobs:
       - name: Pytest
         run: uv run --all-packages pytest
 
-      - name: 构建 PyPI 分发包
-        run: |
-          uv build --package bdm-core --out-dir dist
-          uv build --package bdm-baidu --out-dir dist
-          uv build --package bdm-cli --out-dir dist
-          uv build --package bdm-web --out-dir dist
+  publish:
+    name: 发布 ${{ matrix.package }}
+    needs: check
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [bdm-core, bdm-baidu, bdm-cli, bdm-web]
+    # 每个包使用独立 Environment，以满足 PyPI Trusted Publisher 的配置唯一性要求
+    environment: pypi-${{ matrix.package }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: 构建 ${{ matrix.package }} 分发包
+        run: uv build --package ${{ matrix.package }} --out-dir dist
 
       - name: 发布到 PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
