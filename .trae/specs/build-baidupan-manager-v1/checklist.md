@@ -11,5 +11,5 @@
 * [x] 日志、错误输出和下载链接已完成脱敏，且不输出完整 Token、OAuth code、App Secret 或 `X-API-Key`（`test_logging.py`、`test_cli.py::test_cli_output_never_leaks_credentials`）
 * [x] 已完成“刷新后旧 Access Token 是否立即失效”的安全边界固化：真实环境验证依赖可用百度应用，V1 按规格降级为“阻止获取新 Token + 过期前风险告知”，界面文案随 `system_config` 状态切换（`services/security_boundary.py`、`test_token_lifecycle.py::test_security_boundary_defaults_to_degraded`）
 * [x] Web 服务已提供首页、百度账号管理、设备管理和系统日志页面（`routers/pages.py`、模板与 `test_web_basics.py`）
-* [x] 已完成 Docker 部署基础能力、SQLite 数据持久化方案和基础备份恢复验证（`Dockerfile`、`docker-compose.yml`、`bdm_web/backup.py`、`test_backup.py`）
-* [x] 已执行覆盖 Web、CLI、上传下载和跨平台构建的测试与验收（`uv run pytest` 142 passed；`.github/workflows/ci.yml` 覆盖 macOS ARM64/AMD64、Linux AMD64/ARM64、Windows AMD64 构建与冒烟）
+* [x] 已完成 SQLite 数据持久化方案和基础备份恢复验证（`bdm_web/backup.py`、`test_backup.py`）
+* [x] 已执行覆盖 Web、CLI 与上传下载的测试与验收（`uv run pytest` 142 passed；`.github/workflows/ci.yml` 执行静态检查与测试）

@@ -3,6 +3,13 @@
 本项目的重要变更记录于此文件，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 移除
+
+- 移除 CLI 独立可执行文件构建：删除 `scripts/build_cli.py`、PyInstaller 依赖及 CI 多平台构建任务，CLI 统一通过 PyPI 以 `uvx bdm-cli` 运行。
+- 移除 Docker 部署支持：删除 `Dockerfile`、`docker-compose.yml` 与 `.dockerignore`，Web 控制面统一通过 `uvx bdm-web` 运行。
+
 ## [0.1.1] - 2026-12-14
 
 ### 变更

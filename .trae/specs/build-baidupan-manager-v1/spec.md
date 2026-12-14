@@ -13,7 +13,7 @@
 
 ## Impact
 - Affected specs: 管理员认证、百度 OAuth、Token 生命周期、CLI 认证、设备管理、文件管理、上传下载、安全审计、部署发布
-- Affected code: `pyproject.toml`、`uv.lock`、`apps/web/**`、`apps/cli/**`、`packages/core/**`、`packages/baidu_sdk/**`、`tests/**`、`Dockerfile`、`.env.example`
+- Affected code: `pyproject.toml`、`uv.lock`、`apps/web/**`、`apps/cli/**`、`packages/core/**`、`packages/baidu_sdk/**`、`tests/**`、`.env.example`
 
 ## ADDED Requirements
 ### Requirement: Python 项目基础与仓库结构

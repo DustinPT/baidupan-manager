@@ -15,7 +15,7 @@
 - **文件操作**：`ls / tree / search / stat / mkdir / rm / mv / cp / rename`。
 - **上传下载**：分片上传、秒传、断点续传、并发、冲突策略（`fail / overwrite / rename`）、下载完整性校验（大小 + MD5）。
 - **安全**：凭证加密存储、密钥不下发 CLI、日志脱敏、登录与 API Key 失败限流、审计日志。
-- **运维**：Docker Compose 部署、SQLite 与密钥在线备份/恢复、CLI 跨平台独立可执行文件构建。
+- **运维**：SQLite 与密钥在线备份/恢复、健康检查（`/healthz`）、审计日志。
 
 ## 架构与目录结构
 
@@ -28,7 +28,6 @@ apps/
 packages/
   core/     bdm-core   公共库（配置、错误码、加密、日志脱敏）
   baidu_sdk/ bdm-baidu 百度网盘 SDK（OAuth、文件、上传、下载、用户信息）
-scripts/    build_cli.py   使用 PyInstaller 构建 CLI 独立可执行文件
 tests/      单元与集成测试
 ```
 
@@ -37,9 +36,9 @@ tests/      单元与集成测试
 - Python `3.12`
 - [uv](https://docs.astral.sh/uv/)（用于依赖与虚拟环境管理）
 
-## 直接运行（PyPI + uvx）
+## 运行方式（PyPI + uvx）
 
-面向最终用户时，推荐直接通过 PyPI 分发并使用 `uvx` 启动：
+本项目统一通过 PyPI 分发，并使用 `uvx` 直接运行（不提供独立可执行文件或容器镜像）：
 
 ```bash
 uvx bdm-web
@@ -173,21 +172,13 @@ uv run mypy apps packages      # 类型检查
 uv run pytest                  # 运行测试
 ```
 
-CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）在推送 `main`、打 `v*` 标签与 PR 时执行上述检查，并构建 macOS / Linux / Windows 多平台 CLI 产物。
-
-## 构建 CLI 独立可执行文件
-
-```bash
-uv run python scripts/build_cli.py --onefile --smoke   # 单文件 + 冒烟验证，产物 dist/bdm-cli
-```
-
-基于 PyInstaller，产物不依赖目标机器的 Python 环境；`--smoke` 会在隔离配置目录下校验 `version` 输出与未登录退出码。
+CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）在推送 `main`、打 `v*` 标签与 PR 时执行上述静态检查与测试。
 
 ## 发版流程
 
 1. 更新 [CHANGELOG.md](CHANGELOG.md) 与各包版本号。
 2. 提交后打标签并推送：`git tag v0.1.0 && git push origin v0.1.0`。
-3. CI 在 `v*` 标签触发，校验静态检查与测试，并构建 macOS（arm64/amd64）、Linux（amd64/arm64）、Windows（amd64）的 CLI 可执行文件作为产物。
+3. CI 在 `v*` 标签触发，校验静态检查与测试。
 4. PyPI 发布工作流会同步构建并发布 `bdm-core`、`bdm-baidu`、`bdm-cli`、`bdm-web` 四个包。
 5. 发布完成后，最终用户可直接使用 `uvx bdm-web` 与 `uvx bdm-cli ...` 运行。
 
@@ -201,21 +192,75 @@ uv build --package bdm-web --out-dir dist
 uv publish dist/*
 ```
 
-## Docker 部署
+## 部署与运维
+
+本项目统一通过 PyPI + `uvx` 运行（不提供独立可执行文件或容器镜像）。生产环境建议锁定版本，并由 systemd 等进程管理器托管：
 
 ```bash
-cp .env.example .env      # 填写密钥与百度应用凭证
-docker compose up -d --build
-docker compose logs -f web
-docker compose ps
+uvx bdm-web==0.1.1      # 锁定版本；去掉版本号则跟随最新版
 ```
 
-- 数据持久化在命名卷 `bdm-data`（容器内 `/data`），重建容器不丢失；迁移时备份/恢复到该卷。
-- 在线备份/恢复（一次性运维容器）：
+### 生产环境变量
+
+`BDM_ENV=production` 时，服务会强制 HTTPS（明文请求 308 重定向）、启用 HSTS、关闭 `/docs` 与 `/openapi.json`，并在启动时校验必填项，缺失即拒绝启动。
+
+必填：
+
+| 变量 | 说明 |
+| --- | --- |
+| `BDM_ENV` | 设为 `production` |
+| `BDM_PUBLIC_BASE_URL` | 对外公网 **https** 地址；OAuth 回调为 `<该值>/api/v1/admin/baidu-oauth/callback`，须与百度开放平台应用后台配置的 `redirect_uri` 完全一致 |
+| `BDM_BAIDU_APP_KEY` / `BDM_BAIDU_SECRET_KEY` | 百度开放平台应用凭证，仅服务端持有 |
+
+建议显式提供：
+
+| 变量 | 说明 |
+| --- | --- |
+| `BDM_SECRET_KEY` | 会话签名密钥 |
+| `BDM_ENCRYPTION_KEY` | Token 加密密钥（Fernet，44 位 base64），可用 `uvx --from bdm-web python -m bdm_core.crypto` 生成 |
+| `BDM_DATA_DIR` | 数据目录（SQLite、日志、密钥），请挂载到持久卷并定期备份 |
+
+> 密钥留空时，服务会自动生成并 0600 持久化到数据目录；但多副本与迁移场景务必显式固定，避免重建实例后 Token 无法解密。
+
+### 最小 .env 示例
+
+```dotenv
+BDM_ENV=production
+BDM_HOST=0.0.0.0
+BDM_PORT=8000
+BDM_DEBUG=false
+BDM_PUBLIC_BASE_URL=https://pan.example.com
+BDM_DATA_DIR=/data
+BDM_SECRET_KEY=<随机生成>
+BDM_ENCRYPTION_KEY=<Fernet 密钥>
+BDM_BAIDU_APP_KEY=<百度 App Key>
+BDM_BAIDU_SECRET_KEY=<百度 Secret Key>
+BDM_INIT_ADMIN_USERNAME=admin
+BDM_INIT_ADMIN_PASSWORD=<强密码>
+```
+
+其余有默认值的项（会话时长、限流、Token 续期、百度端点等）一般无需改动，完整清单见 [.env.example](.env.example) 与下文「配置说明」。
+
+### 反向代理
+
+服务依据 `X-Forwarded-Proto` 判定 HTTPS，反向代理必须透传 `X-Forwarded-Proto: https`（应用已开启 `proxy_headers`）。
+
+### 首次初始化管理员
+
+系统不内置默认账号。启动前设 `BDM_INIT_ADMIN_USERNAME` / `BDM_INIT_ADMIN_PASSWORD`（**仅在数据库中无管理员时生效，创建后应清空**），或首次访问 `/setup` 创建。
+
+### 启动与验证
 
 ```bash
-docker compose --profile tools run --rm backup backup
-docker compose --profile tools run --rm backup restore --backup /data/backups/<file>.tar.gz --force
+BDM_ENV=production ... uvx bdm-web      # 用 .env 或进程管理器注入环境变量
+curl -fsS https://<your-domain>/healthz  # 期望返回 200
+```
+
+### 在线备份/恢复（SQLite 与密钥）
+
+```bash
+uvx --from bdm-web python -m bdm_web.backup backup --data-dir /data --out /data/backups
+uvx --from bdm-web python -m bdm_web.backup restore --backup /data/backups/<file>.tar.gz --force
 ```
 
 ## 生产部署清单

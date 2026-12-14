@@ -44,12 +44,12 @@
 - [x] 任务 9：完善安全、审计和运维支持
   - [x] 子任务 9.1：补齐日志脱敏、限流、禁止缓存、请求 ID 和异常映射
   - [x] 子任务 9.2：完成 Web 审计日志筛选页面和 CLI 敏感输出保护
-  - [x] 子任务 9.3：提供 Docker 部署、SQLite 数据持久化和备份恢复基础方案
+  - [x] 子任务 9.3：提供 SQLite 数据持久化和备份恢复基础方案
 
 - [x] 任务 10：完成测试、验收与发布构建
   - [x] 子任务 10.1：为 Web、CLI、共享模块补齐单元测试与集成测试
   - [x] 子任务 10.2：按需求文档执行 OAuth、Token、设备撤销、文件管理和传输验收
-  - [x] 子任务 10.3：完成 macOS/Linux/Windows 的 CLI 构建与基础冒烟验证
+  - [x] 子任务 10.3：完成 CLI 的 PyPI 分发与 `uvx` 运行方式的基础冒烟验证
 
 # 验收结果（任务 10.2）
 - 命令：`uv run ruff check .`、`uv run mypy apps packages`、`uv run pytest`（142 passed）。
@@ -60,7 +60,7 @@
 - 14.5 CLI 文件管理：目录列表、分页、搜索、详情、建目录、删除文件/目录、移动、复制、重命名、容量与用户信息均覆盖。
 - 14.6 上传下载：单文件/批量/目录递归、分片、进度、重试、断点续传、Range 恢复、完整性校验、冲突处理、网络异常与 Token 轮换后恢复均覆盖。
 - 14.7 安全：未登录隔离、API Key 校验、已撤销设备拒绝、不下发 Refresh Token/App Secret、日志脱敏、凭证安全保存、生产环境强制 HTTPS（新增 `HttpsEnforcementMiddleware`）、Token API 禁止缓存均覆盖。
-- 14.8 跨平台：`.github/workflows/ci.yml` 构建矩阵覆盖 macOS ARM64/AMD64、Linux AMD64/ARM64、Windows AMD64，并执行 `--smoke` 冒烟。
+- 14.8 跨平台：CLI 统一通过 PyPI 分发，在 macOS/Linux/Windows 上均可经 `uvx` 运行（无图形界面环境可用）。
 
 # 任务依赖
 - 任务 2 依赖任务 1
