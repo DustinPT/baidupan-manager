@@ -462,7 +462,7 @@ Web 服务不得向 CLI 分发百度 Refresh Token。
 
 ### 配置流程
 
-1. 用户执行 `bdm login`。
+1. 用户执行 `bdm-cli login`。
 2. CLI 提示输入 Web 服务地址和 API Key，或通过参数 / 环境变量传入。
 3. 管理员在 Web 管理页面创建设备，填写设备名称、备注、可选过期时间。
 4. Web 服务生成该设备专属 API Key，并只展示一次明文。
@@ -473,7 +473,7 @@ Web 服务不得向 CLI 分发百度 Refresh Token。
 
 建议同时支持以下导入方式：
 
-- `bdm login --server <url> --api-key <key>`
+- `bdm-cli login --server <url> --api-key <key>`
 - `BDM_SERVER` 环境变量
 - `BDM_API_KEY` 环境变量
 
@@ -969,7 +969,7 @@ CLI 本地保存上传任务状态。
 
 ## 8.1 基本要求
 
-CLI 暂定名称为 `bdm`。
+CLI 名称为 `bdm-cli`。
 
 要求：
 
@@ -985,24 +985,24 @@ CLI 暂定名称为 `bdm`。
 
 | 命令 | 功能 | 示例 |
 |---|---|---|
-| `login` | 导入 Web 服务 API Key | `bdm login --server https://example.com --api-key <key>` |
-| `logout` | 清除本地凭证 | `bdm logout` |
-| `auth status` | 查看认证状态 | `bdm auth status` |
-| `whoami` | 百度账号信息 | `bdm whoami` |
-| `quota` | 查看网盘容量 | `bdm quota` |
-| `ls` | 列出目录 | `bdm ls /backup` |
-| `tree` | 展示目录树 | `bdm tree /backup` |
-| `search` | 搜索文件 | `bdm search report` |
-| `stat` | 文件详情 | `bdm stat /backup/a.zip` |
-| `mkdir` | 创建目录 | `bdm mkdir /backup/2026` |
-| `rm` | 删除文件 | `bdm rm /backup/a.zip` |
-| `mv` | 移动文件 | `bdm mv /a.txt /backup` |
-| `cp` | 复制文件 | `bdm cp /a.txt /backup` |
-| `rename` | 重命名 | `bdm rename /a.txt b.txt` |
-| `upload` | 上传文件 | `bdm upload ./a.zip /backup` |
-| `download` | 下载文件 | `bdm download /backup/a.zip ./a.zip` |
-| `device list` | 查看设备 | `bdm device list` |
-| `version` | 查看版本 | `bdm version` |
+| `login` | 导入 Web 服务 API Key | `bdm-cli login --server https://example.com --api-key <key>` |
+| `logout` | 清除本地凭证 | `bdm-cli logout` |
+| `auth status` | 查看认证状态 | `bdm-cli auth status` |
+| `whoami` | 百度账号信息 | `bdm-cli whoami` |
+| `quota` | 查看网盘容量 | `bdm-cli quota` |
+| `ls` | 列出目录 | `bdm-cli ls /backup` |
+| `tree` | 展示目录树 | `bdm-cli tree /backup` |
+| `search` | 搜索文件 | `bdm-cli search report` |
+| `stat` | 文件详情 | `bdm-cli stat /backup/a.zip` |
+| `mkdir` | 创建目录 | `bdm-cli mkdir /backup/2026` |
+| `rm` | 删除文件 | `bdm-cli rm /backup/a.zip` |
+| `mv` | 移动文件 | `bdm-cli mv /a.txt /backup` |
+| `cp` | 复制文件 | `bdm-cli cp /a.txt /backup` |
+| `rename` | 重命名 | `bdm-cli rename /a.txt b.txt` |
+| `upload` | 上传文件 | `bdm-cli upload ./a.zip /backup` |
+| `download` | 下载文件 | `bdm-cli download /backup/a.zip ./a.zip` |
+| `device list` | 查看设备 | `bdm-cli device list` |
+| `version` | 查看版本 | `bdm-cli version` |
 
 其中，CLI 的 `device list` 可以查询当前设备信息，完整设备管理和其他设备撤销由 Web 管理页面完成。百度账号授权由 Web 管理页面发起和完成，CLI 不直接参与 OAuth 绑定流程。
 
@@ -1029,7 +1029,7 @@ CLI 暂定名称为 `bdm`。
 ### 人类可读模式
 
 ```text
-$ bdm ls /backup
+$ bdm-cli ls /backup
 
 NAME             TYPE   SIZE       MODIFIED
 documents        DIR    -          2026-12-10
@@ -1642,7 +1642,7 @@ Web 管理端重点关注账号授权、Token 状态和 CLI 设备管理，不�
 1. 部署 Web 管理服务。
 2. 在 Web 服务中完成百度网盘授权。
 3. 在不同设备上安装 CLI。
-4. 在 Web 服务中为设备生成 API Key，并执行 `bdm login --server <url> --api-key <key>` 完成配置。
+4. 在 Web 服务中为设备生成 API Key，并执行 `bdm-cli login --server <url> --api-key <key>` 完成配置。
 5. 直接执行 CLI 命令管理百度网盘。
 
 日常使用不需要人工复制、配置和维护百度 OAuth Token。

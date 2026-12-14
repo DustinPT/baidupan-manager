@@ -1,4 +1,4 @@
-"""``bdm`` CLI 入口（需求 8.1、8.2、8.3）。
+"""``bdm-cli`` CLI 入口（需求 8.1、8.2、8.3）。
 
 定义全局参数、命令注册与统一退出码体系。全局参数通过 Typer 回调解析并写入
 :class:`bdm_cli.context.CliContext`，供各子命令复用。
@@ -35,7 +35,7 @@ from bdm_core.logging import configure_logging
 from bdm_core.version import __version__
 
 app = typer.Typer(
-    name="bdm",
+    name="bdm-cli",
     help="百度网盘个人管理 CLI：登录、查看账号与设备，并直接调用百度网盘 API。",
     no_args_is_help=True,
     add_completion=False,
@@ -79,7 +79,7 @@ def version_command(ctx: typer.Context) -> None:
     context: CliContext = ctx.obj
     context.renderer.emit(
         {"version": __version__},
-        render=lambda console: console.print(f"bdm {__version__}"),
+        render=lambda console: console.print(f"bdm-cli {__version__}"),
     )
 
 

@@ -49,7 +49,7 @@ class CliContext:
         resolved = (server or self.server or self.store.active_server()).strip()
         if not resolved:
             raise CliError(
-                "尚未配置 Web 服务地址，请先执行 bdm login",
+                "尚未配置 Web 服务地址，请先执行 bdm-cli login",
                 exit_code=ExitCode.UNAUTHENTICATED,
             )
         client = WebApiClient(
@@ -68,7 +68,7 @@ class CliContext:
         credentials = self.store.load(self.server or None)
         if credentials is None or not credentials.api_key:
             raise CliError(
-                "尚未登录，请先执行 bdm login",
+                "尚未登录，请先执行 bdm-cli login",
                 exit_code=ExitCode.UNAUTHENTICATED,
             )
         return credentials

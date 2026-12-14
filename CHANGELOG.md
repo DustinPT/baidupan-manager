@@ -3,6 +3,12 @@
 本项目的重要变更记录于此文件，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.1.1] - 2026-12-14
+
+### 变更
+
+- CLI 命令名由 `bdm` 更名为 `bdm-cli`，与分发包名一致，可直接通过 `uvx bdm-cli ...` 运行。
+
 ## [0.1.0] - 2026-12-14
 
 首个版本，包含 Web 控制面与 CLI 数据面。

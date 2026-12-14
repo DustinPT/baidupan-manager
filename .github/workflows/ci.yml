@@ -56,8 +56,8 @@ jobs:
       - name: 上传产物
         uses: actions/upload-artifact@v4
         with:
-          name: bdm-${{ matrix.target }}
+          name: bdm-cli-${{ matrix.target }}
           path: |
-            dist/bdm
-            dist/bdm.exe
+            dist/bdm-cli
+            dist/bdm-cli.exe
           if-no-files-found: error

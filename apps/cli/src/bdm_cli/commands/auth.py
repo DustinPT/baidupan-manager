@@ -188,7 +188,7 @@ def status(ctx: typer.Context) -> None:
             payload = {"authenticated": False}
             context.renderer.emit(
                 payload,
-                render=lambda console: console.print("未登录，请先执行 bdm login"),
+                render=lambda console: console.print("未登录，请先执行 bdm-cli login"),
             )
             raise typer.Exit(code=int(ExitCode.UNAUTHENTICATED))
 

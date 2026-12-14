@@ -28,6 +28,7 @@ from bdm_cli.errors import CliError
 from bdm_core.errors import ExitCode
 
 SERVICE_NAME = "bdm-cli"
+LEGACY_SERVICE_NAMES = ("bdm",)
 _CREDENTIALS_FILE = "credentials.json"
 _STATE_FILE = "state.json"
 
@@ -207,7 +208,14 @@ class CredentialStore:
         import keyring
 
         try:
-            return keyring.get_password(SERVICE_NAME, server)
+            value = keyring.get_password(SERVICE_NAME, server)
+            if value:
+                return value
+            for legacy_name in LEGACY_SERVICE_NAMES:
+                value = keyring.get_password(legacy_name, server)
+                if value:
+                    return value
+            return None
         except Exception as exc:  # noqa: BLE001
             raise CliError(
                 "无法读取系统凭证存储，请检查系统密钥管理设施",

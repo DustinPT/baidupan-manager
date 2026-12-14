@@ -21,7 +21,7 @@
   - [x] 子任务 4.3：实现设备撤销触发全局 Token 轮换与告警流程
 
 - [x] 任务 5：实现 CLI 认证与令牌同步
-  - [x] 子任务 5.1：使用 Typer 搭建 `bdm` CLI 入口、全局参数、帮助和退出码体系
+  - [x] 子任务 5.1：使用 Typer 搭建 `bdm-cli` CLI 入口、全局参数、帮助和退出码体系
   - [x] 子任务 5.2：实现 `login`、`logout`、`auth status`、`device list` 和本地凭证存储
   - [x] 子任务 5.3：实现从 Web 获取百度 Access Token、token_version 同步和失效后自动刷新
 

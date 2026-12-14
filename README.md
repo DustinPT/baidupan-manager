@@ -3,7 +3,7 @@
 一套自托管的百度网盘个人管理工具，由一个 **Web 控制面** 与一个 **CLI 数据面** 组成：
 
 - **Web 控制面**（`bdm-web`）：管理员登录、百度账号目录授权、Access Token 状态与续期、CLI 设备授权与撤销。**不提供网盘文件浏览**。
-- **CLI 数据面**（`bdm`）：登录、查看账号与设备、上传下载与文件管理。**文件内容直连百度网盘 API，不经过 Web 服务**，因此大文件传输不受服务端带宽影响。
+- **CLI 数据面**（`bdm-cli`）：登录、查看账号与设备、上传下载与文件管理。**文件内容直连百度网盘 API，不经过 Web 服务**，因此大文件传输不受服务端带宽影响。
 
 > 完整需求与设计以 [需求规格说明书](百度网盘个人管理服务与%20CLI%20需求规格说明书.md) 为准；实现规格与任务清单见 [.trae/specs/build-baidupan-manager-v1/](.trae/specs/build-baidupan-manager-v1/)。
 
@@ -37,7 +37,25 @@ tests/      单元与集成测试
 - Python `3.12`
 - [uv](https://docs.astral.sh/uv/)（用于依赖与虚拟环境管理）
 
+## 直接运行（PyPI + uvx）
+
+面向最终用户时，推荐直接通过 PyPI 分发并使用 `uvx` 启动：
+
+```bash
+uvx bdm-web
+uvx bdm-cli version
+uvx bdm-cli login --server https://<your-domain> --api-key <API_KEY>
+```
+
+说明：
+
+- `uvx bdm-web` 会从 PyPI 安装 `bdm-web` 并启动 Web 控制面。
+- CLI 分发包与命令名均为 `bdm-cli`，可直接通过 `uvx bdm-cli ...` 运行。
+- `bdm-core` 与 `bdm-baidu` 作为内部依赖包，会随同 `bdm-cli`、`bdm-web` 一起发布到 PyPI。
+
 ## 快速开始
+
+以下步骤适用于**源码开发 / 本地调试**。
 
 ### 1. 安装依赖
 
@@ -84,8 +102,8 @@ uv run bdm-web            # 或：uv run python -m bdm_web
 2. 在命令行导入凭证：
 
 ```bash
-uv run bdm login --server https://<your-domain> --api-key <API_KEY>
-uv run bdm auth status
+uv run bdm-cli login --server https://<your-domain> --api-key <API_KEY>
+uv run bdm-cli auth status
 ```
 
 也支持通过环境变量非交互式使用：`BDM_SERVER`、`BDM_API_KEY`。
@@ -96,31 +114,31 @@ uv run bdm auth status
 
 | 命令 | 说明 |
 | --- | --- |
-| `bdm login / logout` | 导入 / 清除本地凭证 |
-| `bdm auth status` | 查看登录状态、设备信息、Token 状态与授权目录 |
-| `bdm version` | 查看 CLI 版本 |
-| `bdm whoami` | 查看百度账号信息 |
-| `bdm quota` | 查看容量配额 |
-| `bdm ls [path]` | 列出目录 |
-| `bdm tree [path]` | 以树形展示目录 |
-| `bdm search <keyword>` | 搜索文件 |
-| `bdm stat <path>` | 查看路径详情 |
-| `bdm mkdir <path...>` | 创建目录 |
-| `bdm rm <path...>` | 删除 |
-| `bdm mv / cp <src...> <dest>` | 移动 / 复制 |
-| `bdm rename <path> <newname>` | 重命名 |
-| `bdm upload <src...> [dest]` | 上传（支持 `--recursive`、`--ondup fail/overwrite/rename`） |
-| `bdm download <remote...> <local>` | 下载（大文件流式，输出为临时文件，校验通过后原子落盘） |
-| `bdm device list` | 查看当前设备信息 |
+| `bdm-cli login / logout` | 导入 / 清除本地凭证 |
+| `bdm-cli auth status` | 查看登录状态、设备信息、Token 状态与授权目录 |
+| `bdm-cli version` | 查看 CLI 版本 |
+| `bdm-cli whoami` | 查看百度账号信息 |
+| `bdm-cli quota` | 查看容量配额 |
+| `bdm-cli ls [path]` | 列出目录 |
+| `bdm-cli tree [path]` | 以树形展示目录 |
+| `bdm-cli search <keyword>` | 搜索文件 |
+| `bdm-cli stat <path>` | 查看路径详情 |
+| `bdm-cli mkdir <path...>` | 创建目录 |
+| `bdm-cli rm <path...>` | 删除 |
+| `bdm-cli mv / cp <src...> <dest>` | 移动 / 复制 |
+| `bdm-cli rename <path> <newname>` | 重命名 |
+| `bdm-cli upload <src...> [dest]` | 上传（支持 `--recursive`、`--ondup fail/overwrite/rename`） |
+| `bdm-cli download <remote...> <local>` | 下载（大文件流式，输出为临时文件，校验通过后原子落盘） |
+| `bdm-cli device list` | 查看当前设备信息 |
 
 示例：
 
 ```bash
 # 递归上传目录，重名自动改名
-uv run bdm upload ./photos /backup --recursive --ondup rename
+uvx bdm-cli upload ./photos /backup --recursive --ondup rename
 
 # 下载多个文件到本地目录
-uv run bdm download /temp/a.pdf /temp/b.pdf ./downloads
+uvx bdm-cli download /temp/a.pdf /temp/b.pdf ./downloads
 ```
 
 **退出码**（需求 8.5）：`0` 成功、`1` 通用错误、`2` 用法错误、`3` 未认证、`4` 无权限、`5` 未找到、`6` 冲突、`7` 网络错误、`8` 传输失败、`9` 已取消。
@@ -160,7 +178,7 @@ CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）在推送 `main`、�
 ## 构建 CLI 独立可执行文件
 
 ```bash
-uv run python scripts/build_cli.py --onefile --smoke   # 单文件 + 冒烟验证，产物 dist/bdm
+uv run python scripts/build_cli.py --onefile --smoke   # 单文件 + 冒烟验证，产物 dist/bdm-cli
 ```
 
 基于 PyInstaller，产物不依赖目标机器的 Python 环境；`--smoke` 会在隔离配置目录下校验 `version` 输出与未登录退出码。
@@ -170,6 +188,18 @@ uv run python scripts/build_cli.py --onefile --smoke   # 单文件 + 冒烟验�
 1. 更新 [CHANGELOG.md](CHANGELOG.md) 与各包版本号。
 2. 提交后打标签并推送：`git tag v0.1.0 && git push origin v0.1.0`。
 3. CI 在 `v*` 标签触发，校验静态检查与测试，并构建 macOS（arm64/amd64）、Linux（amd64/arm64）、Windows（amd64）的 CLI 可执行文件作为产物。
+4. PyPI 发布工作流会同步构建并发布 `bdm-core`、`bdm-baidu`、`bdm-cli`、`bdm-web` 四个包。
+5. 发布完成后，最终用户可直接使用 `uvx bdm-web` 与 `uvx bdm-cli ...` 运行。
+
+如需本地手工发布，可执行：
+
+```bash
+uv build --package bdm-core --out-dir dist
+uv build --package bdm-baidu --out-dir dist
+uv build --package bdm-cli --out-dir dist
+uv build --package bdm-web --out-dir dist
+uv publish dist/*
+```
 
 ## Docker 部署
 

@@ -1,6 +1,6 @@
 [project]
 name = "baidupan-manager"
-version = "0.1.0"
+version = "0.1.1"
 description = "百度网盘个人管理服务与 CLI：控制面 Web 服务 + 数据面 CLI"
 requires-python = ">=3.12,<3.13"
 dependencies = []

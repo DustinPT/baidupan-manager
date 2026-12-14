@@ -1,0 +1,44 @@
+name: Publish PyPI
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  publish:
+    name: 发布 PyPI 包
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        run: uv sync --frozen --all-packages
+
+      - name: Ruff
+        run: uv run ruff check .
+
+      - name: Mypy
+        run: uv run mypy apps packages
+
+      - name: Pytest
+        run: uv run --all-packages pytest
+
+      - name: 构建 PyPI 分发包
+        run: |
+          uv build --package bdm-core --out-dir dist
+          uv build --package bdm-baidu --out-dir dist
+          uv build --package bdm-cli --out-dir dist
+          uv build --package bdm-web --out-dir dist
+
+      - name: 发布到 PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist

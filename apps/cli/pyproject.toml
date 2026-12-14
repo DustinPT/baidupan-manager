@@ -1,7 +1,8 @@
 [project]
 name = "bdm-cli"
-version = "0.1.0"
+version = "0.1.1"
 description = "百度网盘管理 CLI（数据面客户端）"
+readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "typer>=0.15.0",
@@ -18,7 +19,7 @@ bdm-core = { workspace = true }
 bdm-baidu = { workspace = true }
 
 [project.scripts]
-bdm = "bdm_cli.main:app"
+bdm-cli = "bdm_cli.main:main"
 
 [build-system]
 requires = ["hatchling"]

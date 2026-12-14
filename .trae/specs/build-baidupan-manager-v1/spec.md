@@ -73,7 +73,7 @@
 系统 SHALL 提供一个基于 Typer 的跨平台 CLI，通过 Web 服务 API Key 获取百度 Access Token，并优先使用操作系统密钥管理设施保存本地敏感凭证。
 
 #### Scenario: CLI 首次登录
-- **WHEN** 用户执行 `bdm login --server <url> --api-key <key>`
+- **WHEN** 用户执行 `bdm-cli login --server <url> --api-key <key>`
 - **THEN** CLI 校验 Web 服务地址和 API Key
 - **AND** 拉取设备状态、授权范围、授权目录和当前 token_version
 - **AND** 将 API Key 与百度 Access Token 安全写入系统凭证存储

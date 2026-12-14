@@ -1,9 +1,9 @@
-"""将 ``bdm`` CLI 打包为独立可执行文件并做基础冒烟验证（需求 12.3）。
+"""将 ``bdm-cli`` CLI 打包为独立可执行文件并做基础冒烟验证（需求 12.3）。
 
 用法::
 
-    uv run python scripts/build_cli.py                 # 目录模式，输出 dist/bdm/
-    uv run python scripts/build_cli.py --onefile       # 单文件模式，输出 dist/bdm
+    uv run python scripts/build_cli.py                 # 目录模式，输出 dist/bdm-cli/
+    uv run python scripts/build_cli.py --onefile       # 单文件模式，输出 dist/bdm-cli
     uv run python scripts/build_cli.py --smoke         # 构建后执行冒烟验证
 
 说明:
@@ -116,8 +116,8 @@ def smoke(artifact: Path) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     """命令行入口。"""
-    parser = argparse.ArgumentParser(description="构建 bdm CLI 独立可执行文件")
-    parser.add_argument("--name", default="bdm", help="可执行文件名，默认 bdm")
+    parser = argparse.ArgumentParser(description="构建 bdm-cli CLI 独立可执行文件")
+    parser.add_argument("--name", default="bdm-cli", help="可执行文件名，默认 bdm-cli")
     parser.add_argument("--dist", default="dist", help="产物输出目录，默认 dist")
     parser.add_argument("--work", default="build/pyinstaller", help="中间文件目录")
     parser.add_argument("--onefile", action="store_true", help="打包为单个可执行文件")
