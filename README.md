@@ -241,6 +241,8 @@ BDM_INIT_ADMIN_PASSWORD=<强密码>
 
 其余有默认值的项（会话时长、限流、Token 续期、百度端点等）一般无需改动，完整清单见 [.env.example](.env.example) 与下文「配置说明」。
 
+> **`.env` 的加载位置**：`bdm-web` 按**当前工作目录**读取 `.env`（相对路径），`uvx` 不会改变工作目录，因此在哪个目录执行 `uvx bdm-web` 就读哪个目录的 `.env`。可用 `uvx --env-file /path/to/.env bdm-web` 显式指定，或用 `uvx --no-env-file bdm-web` 关闭；由进程管理器托管时，请将服务的 `WorkingDirectory` 指向 `.env` 所在目录。同名**环境变量优先级高于 `.env`**。
+
 ### 反向代理
 
 服务依据 `X-Forwarded-Proto` 判定 HTTPS，反向代理必须透传 `X-Forwarded-Proto: https`（应用已开启 `proxy_headers`）。
