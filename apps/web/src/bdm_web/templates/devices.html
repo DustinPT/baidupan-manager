@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}CLI 设备 - {{ app_name }}{% endblock %}
+
+{% block content %}
+<h1 class="page-title">CLI 设备管理</h1>
+
+<section class="card">
+  <div class="card-head">
+    <h2 class="card-title">设备列表</h2>
+    <div class="actions">
+      <button type="button" class="btn" id="create-device-btn">创建设备</button>
+      <form method="post" action="/devices/revoke-all" class="inline-form"
+            onsubmit="return confirm('确认撤销全部设备？该操作会触发一次百度 Token 轮换。');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-danger">撤销全部设备</button>
+      </form>
+    </div>
+  </div>
+
+  <form method="post" action="/devices/create" class="form form-inline" id="create-device-form" hidden>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field"><span>设备名称</span><input type="text" name="name" required maxlength="128"></label>
+    <label class="field"><span>备注</span><input type="text" name="note" maxlength="255"></label>
+    <label class="field"><span>有效期（天，留空表示永久）</span><input type="number" name="expires_in_days" min="1" max="3650"></label>
+    <button type="submit" class="btn btn-primary">生成 API Key</button>
+  </form>
+
+  {% if new_api_key %}
+  <div class="alert alert-ok">
+    <p><strong>请立即保存以下 API Key，关闭后将无法再次查看。</strong></p>
+    <p><code class="apikey">{{ new_api_key }}</code></p>
+    <p class="muted">CLI 导入命令：<code>bdm login --server {{ server_url }} --api-key &lt;key&gt;</code></p>
+  </div>
+  {% endif %}
+
+  {% if devices %}
+  <table class="table">
+    <thead>
+      <tr>
+        <th>设备名称</th>
+        <th>设备 ID</th>
+        <th>操作系统</th>
+        <th>客户端版本</th>
+        <th>最近访问</th>
+        <th>最近 IP</th>
+        <th>状态</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for device in devices %}
+      <tr>
+        <td>{{ device.name }}</td>
+        <td class="mono small">{{ device.device_uid }}</td>
+        <td>{{ device.os_name or '-' }}{% if device.os_arch %} / {{ device.os_arch }}{% endif %}</td>
+        <td>{{ device.client_version or '-' }}</td>
+        <td>{{ device.last_seen_at | dt }}</td>
+        <td class="mono small">{{ device.last_seen_ip or '-' }}</td>
+        <td>
+          {% if device.status == 'active' %}<span class="badge badge-ok">已授权</span>
+          {% elif device.status == 'revoking' %}<span class="badge badge-warn">撤销中</span>
+          {% else %}<span class="badge badge-off">已撤销</span>{% endif %}
+        </td>
+        <td class="actions-cell">
+          <a class="btn btn-sm" href="/devices/{{ device.id }}">详情</a>
+          {% if device.status != 'revoked' %}
+          <form method="post" action="/devices/{{ device.id }}/rotate" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="btn btn-sm">轮换 Key</button>
+          </form>
+          <form method="post" action="/devices/{{ device.id }}/revoke" class="inline-form"
+                onsubmit="return confirm('确认撤销该设备？将立即失效其 API Key 并触发百度 Token 轮换。');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="btn btn-sm btn-danger">撤销</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">暂无 CLI 设备。点击「创建设备」生成第一个 API Key。</p>
+  {% endif %}
+</section>
+
+<script src="/static/app.js" defer></script>
+{% endblock %}

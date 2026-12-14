@@ -1,0 +1,55 @@
+[project]
+name = "baidupan-manager"
+version = "0.1.0"
+description = "百度网盘个人管理服务与 CLI：控制面 Web 服务 + 数据面 CLI"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[tool.uv.workspace]
+members = ["apps/*", "packages/*"]
+
+[tool.uv.sources]
+bdm-core = { workspace = true }
+bdm-baidu = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.7.0",
+    "mypy>=1.13.0",
+    "httpx>=0.27.0",
+    "pyinstaller>=6.22.3",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q"
+pythonpath = [
+    "apps/web/src",
+    "apps/cli/src",
+    "packages/core/src",
+    "packages/baidu_sdk/src",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["bdm_core", "bdm_baidu", "bdm_web", "bdm_cli"]
+
+[tool.ruff.lint.flake8-bugbear]
+# Typer 的参数/选项需要通过函数调用声明，属于框架约定的不可变默认值
+extend-immutable-calls = ["typer.Argument", "typer.Option"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+warn_unused_ignores = true

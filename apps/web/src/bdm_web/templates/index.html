@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}概览 - {{ app_name }}{% endblock %}
+
+{% block content %}
+<h1 class="page-title">控制台概览</h1>
+
+{% if overview.refresh_failure_count >= 3 or overview.last_refresh_error %}
+<div class="alert alert-warn">
+  百度 Token 续期存在异常（连续失败 {{ overview.refresh_failure_count }} 次）：{{ overview.last_refresh_error }}
+</div>
+{% endif %}
+
+<section class="grid">
+  <div class="card stat">
+    <div class="stat-label">百度账号</div>
+    <div class="stat-value">{{ overview.baidu_name or '未绑定' }}</div>
+    <div class="stat-sub">UK：{{ overview.uk or '-' }}</div>
+  </div>
+
+  <div class="card stat">
+    <div class="stat-label">授权状态</div>
+    <div class="stat-value">
+      {% if overview.authorized %}<span class="badge badge-ok">已授权</span>
+      {% else %}<span class="badge badge-off">未授权</span>{% endif %}
+    </div>
+    <div class="stat-sub">Scope：{{ overview.scope or '-' }}</div>
+  </div>
+
+  <div class="card stat">
+    <div class="stat-label">Token 版本</div>
+    <div class="stat-value">v{{ overview.token_version or '-' }}</div>
+    <div class="stat-sub">轮换状态：{{ overview.rotation_status or '-' }}</div>
+  </div>
+
+  <div class="card stat">
+    <div class="stat-label">Access Token 剩余有效时间</div>
+    <div class="stat-value {% if overview.token_near_expiry %}text-warn{% endif %}">
+      {{ overview.remaining_seconds | remaining }}
+    </div>
+    <div class="stat-sub">过期时间：{{ overview.expires_at | dt }}</div>
+  </div>
+
+  <div class="card stat">
+    <div class="stat-label">最近续期时间</div>
+    <div class="stat-value small">{{ overview.last_refreshed_at | dt }}</div>
+    <div class="stat-sub">最近续期结果：{% if overview.last_refresh_error %}失败{% else %}成功{% endif %}</div>
+  </div>
+
+  <div class="card stat">
+    <div class="stat-label">已授权设备</div>
+    <div class="stat-value">{{ overview.active_device_count }}</div>
+    <div class="stat-sub">已撤销：{{ overview.revoked_device_count }}</div>
+  </div>
+</section>
+
+<section class="card">
+  <h2 class="card-title">授权目录</h2>
+  {% if overview.authorized_paths %}
+  <ul class="path-list">
+    {% for path in overview.authorized_paths %}
+    <li><code>{{ path }}</code></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">尚未获取授权目录，请前往「百度账号」页面完成目录授权。</p>
+  {% endif %}
+</section>
+{% endblock %}

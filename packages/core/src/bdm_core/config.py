@@ -1,0 +1,107 @@
+"""应用配置。
+
+统一从环境变量（前缀 ``BDM_``）与 ``.env`` 文件加载配置，供 Web 服务与 CLI 共用。
+配置与程序分离，所有可变数据统一落在 ``BDM_DATA_DIR`` 指定的数据目录下。
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """全局配置项。"""
+
+    model_config = SettingsConfigDict(
+        env_prefix="BDM_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # ---------- Web 服务基础 ----------
+    host: str = "0.0.0.0"
+    port: int = 8000
+    env: str = "development"
+    debug: bool = False
+    public_base_url: str = "http://localhost:8000"
+    data_dir: Path = Path("./data")
+
+    # ---------- 安全密钥 ----------
+    secret_key: str = ""
+    encryption_key: str = ""
+    init_admin_username: str = ""
+    init_admin_password: str = ""
+
+    # ---------- 会话与限流 ----------
+    session_max_age: int = 43200
+    session_idle_timeout: int = 7200
+    login_max_attempts: int = 5
+    login_window_seconds: int = 300
+    apikey_max_attempts: int = 20
+    apikey_window_seconds: int = 60
+
+    # ---------- 百度开放平台应用 ----------
+    baidu_app_key: str = ""
+    baidu_secret_key: str = ""
+    baidu_authorize_url: str = "https://pan.baidu.com/union/oauth/authorize"
+    baidu_token_url: str = "https://pan.baidu.com/xpan/oauth/code2token"
+    baidu_refresh_token_url: str = "https://pan.baidu.com/xpan/oauth/refreshtoken"
+    baidu_scope: str = "nd_open_read,nd_open_write"
+    baidu_show_dir: int = 1
+    baidu_oauth_session_ttl: int = 600
+
+    # ---------- 百度 Token 续期 ----------
+    token_refresh_ahead: int = 600
+    token_scheduler_interval: int = 30
+    token_refresh_max_retry: int = 5
+    token_scheduler_enabled: bool = True
+
+    # ---------- CLI ----------
+    server: str = ""
+    api_key: str = ""
+
+    @property
+    def is_production(self) -> bool:
+        """是否运行于生产环境。"""
+        return self.env.lower() == "production"
+
+    @property
+    def db_path(self) -> Path:
+        """SQLite 数据库文件路径。"""
+        return self.data_dir / "bdm.sqlite3"
+
+    @property
+    def log_dir(self) -> Path:
+        """日志目录。"""
+        return self.data_dir / "logs"
+
+    @property
+    def secret_key_path(self) -> Path:
+        """持久化的会话签名密钥文件路径。"""
+        return self.data_dir / "secret_key"
+
+    @property
+    def encryption_key_path(self) -> Path:
+        """持久化的凭证加密密钥文件路径。"""
+        return self.data_dir / "encryption_key"
+
+    @property
+    def baidu_redirect_uri(self) -> str:
+        """百度 OAuth 回调地址（公网 HTTPS）。"""
+        return self.public_base_url.rstrip("/") + "/api/v1/admin/baidu-oauth/callback"
+
+    def ensure_data_dir(self) -> Path:
+        """确保数据目录存在并返回该目录。"""
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        return self.data_dir
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """获取全局唯一的配置实例。"""
+    return Settings()

@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}百度账号 - {{ app_name }}{% endblock %}
+
+{% block content %}
+<h1 class="page-title">百度账号管理</h1>
+
+<section class="card">
+  <h2 class="card-title">账号信息</h2>
+  <dl class="kv">
+    <dt>百度账号名称</dt><dd>{{ overview.baidu_name or '未绑定' }}</dd>
+    <dt>账号唯一标识（UK）</dt><dd>{{ overview.uk or '-' }}</dd>
+    <dt>授权状态</dt>
+    <dd>{% if overview.authorized %}<span class="badge badge-ok">已授权</span>{% else %}<span class="badge badge-off">未授权</span>{% endif %}</dd>
+    <dt>授权 Scope</dt><dd>{{ overview.scope or '-' }}</dd>
+    <dt>请求 Scope</dt><dd>{{ overview.requested_scope or '-' }}</dd>
+    <dt>Token 版本</dt><dd>v{{ overview.token_version or '-' }}</dd>
+    <dt>Access Token 过期时间</dt><dd>{{ overview.expires_at | dt }}</dd>
+    <dt>最近续期时间</dt><dd>{{ overview.last_refreshed_at | dt }}</dd>
+  </dl>
+  <p class="muted">出于安全考虑，管理页面不展示完整 Access Token 与 Refresh Token。</p>
+</section>
+
+<section class="card">
+  <h2 class="card-title">授权目录</h2>
+  {% if overview.authorized_paths %}
+  <ul class="path-list">
+    {% for path in overview.authorized_paths %}<li><code>{{ path }}</code></li>{% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">暂无授权目录。</p>
+  {% endif %}
+  <div class="actions" id="baidu-actions">
+    {# 授权发起使用 GET 链接：表单 POST 会被 CSP form-action 拦截跨域重定向跳转 #}
+    <a class="btn btn-primary" href="/baidu/oauth/start?csrf_token={{ csrf_token | urlencode }}">
+      {% if overview.authorized %}重新授权{% else %}绑定百度账号{% endif %}
+    </a>
+    {% if overview.authorized %}
+    <form method="post" action="/baidu/rotate" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn">主动轮换 Token</button>
+    </form>
+    <form method="post" action="/baidu/unbind" class="inline-form"
+          onsubmit="return confirm('确认解除本地账号绑定？该操作不会撤销百度侧授权。');">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-danger">解除本地绑定</button>
+    </form>
+    {% endif %}
+  </div>
+  {% if security_boundary %}
+  <p class="muted">
+    失效边界（{{ '已验证' if security_boundary.confirmed else '降级承诺' }}）：{{ security_boundary.notice }}
+  </p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2 class="card-title">修改管理员密码</h2>
+  <p class="muted">修改密码后，当前所有 Web 会话将立即失效，需要使用新密码重新登录。</p>
+  <form method="post" action="/account/password" class="form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field">
+      <span>原密码</span>
+      <input type="password" name="old_password" required autocomplete="current-password">
+    </label>
+    <label class="field">
+      <span>新密码</span>
+      <input type="password" name="new_password" required minlength="8" autocomplete="new-password">
+    </label>
+    <label class="field">
+      <span>确认新密码</span>
+      <input type="password" name="confirm_password" required minlength="8" autocomplete="new-password">
+    </label>
+    <button type="submit" class="btn btn-primary">修改密码</button>
+  </form>
+</section>
+{% endblock %}

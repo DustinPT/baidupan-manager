@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ app_name }}{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+{% if current_admin %}
+<header class="topbar">
+  <div class="brand">{{ app_name }}</div>
+  <nav class="nav">
+    <a href="/" class="{% if active == 'home' %}active{% endif %}">概览</a>
+    <a href="/account" class="{% if active == 'account' %}active{% endif %}">百度账号</a>
+    <a href="/devices" class="{% if active == 'devices' %}active{% endif %}">CLI 设备</a>
+    <a href="/logs" class="{% if active == 'logs' %}active{% endif %}">系统日志</a>
+  </nav>
+  <form method="post" action="/logout" class="inline-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <span class="user">{{ current_admin }}</span>
+    <button type="submit" class="btn btn-ghost">退出</button>
+  </form>
+</header>
+{% endif %}
+
+<main class="container">
+  {% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+  {% if message %}<div class="alert alert-ok">{{ message }}</div>{% endif %}
+  {% if warning %}<div class="alert alert-warn">{{ warning }}</div>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+
+<footer class="footer">
+  <span>百度网盘个人管理服务</span>
+  <span>v{{ app_version }}</span>
+</footer>
+</body>
+</html>

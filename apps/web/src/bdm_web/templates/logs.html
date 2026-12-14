@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}系统日志 - {{ app_name }}{% endblock %}
+
+{% block content %}
+<h1 class="page-title">系统日志</h1>
+
+<section class="card">
+  <div class="card-head">
+    <h2 class="card-title">最近操作记录</h2>
+    <form method="get" action="/logs" class="form form-inline">
+      <label class="field">
+        <span>事件类型</span>
+        <select name="event_type">
+          <option value="">全部</option>
+          {% for value, label in event_types %}
+          <option value="{{ value }}" {% if filters.event_type == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        <span>结果</span>
+        <select name="result">
+          <option value="">全部</option>
+          <option value="success" {% if filters.result == 'success' %}selected{% endif %}>成功</option>
+          <option value="failure" {% if filters.result == 'failure' %}selected{% endif %}>失败</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>开始日期</span>
+        <input type="date" name="start" value="{{ filters.start }}">
+      </label>
+      <label class="field">
+        <span>结束日期</span>
+        <input type="date" name="end" value="{{ filters.end }}">
+      </label>
+      <button type="submit" class="btn">筛选</button>
+    </form>
+  </div>
+  <p class="muted small">时间按 UTC 日期筛选（与列表时间一致），最多展示最近 200 条记录。</p>
+
+  {% if logs %}
+  <table class="table">
+    <thead>
+      <tr>
+        <th>时间</th>
+        <th>事件</th>
+        <th>操作者</th>
+        <th>结果</th>
+        <th>错误码</th>
+        <th>Request ID</th>
+        <th>说明</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for log in logs %}
+      <tr>
+        <td class="small">{{ log.created_at | dt }}</td>
+        <td>{{ log.event_type }}</td>
+        <td class="small">{{ log.actor_type }}:{{ log.actor_id or '-' }}</td>
+        <td>
+          {% if log.result == 'success' %}<span class="badge badge-ok">成功</span>
+          {% else %}<span class="badge badge-off">失败</span>{% endif %}
+        </td>
+        <td class="small">{{ log.error_code or '-' }}</td>
+        <td class="mono small">{{ log.request_id or '-' }}</td>
+        <td class="small">{{ log.message }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">暂无符合条件的日志记录。</p>
+  {% endif %}
+</section>
+{% endblock %}

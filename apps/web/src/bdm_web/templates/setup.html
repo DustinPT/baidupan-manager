@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}初始化管理员 - {{ app_name }}{% endblock %}
+
+{% block content %}
+<section class="card card-narrow">
+  <h1 class="card-title">初始化管理员</h1>
+  <p class="muted">系统不提供默认账户，请在此创建首个管理员。密码长度至少 8 位。</p>
+  <form method="post" action="/setup" class="form">
+    <label class="field">
+      <span>管理员用户名</span>
+      <input type="text" name="username" required autofocus autocomplete="username">
+    </label>
+    <label class="field">
+      <span>密码</span>
+      <input type="password" name="password" required minlength="8" autocomplete="new-password">
+    </label>
+    <label class="field">
+      <span>确认密码</span>
+      <input type="password" name="confirm_password" required minlength="8" autocomplete="new-password">
+    </label>
+    <button type="submit" class="btn btn-primary btn-block">创建并登录</button>
+  </form>
+</section>
+{% endblock %}

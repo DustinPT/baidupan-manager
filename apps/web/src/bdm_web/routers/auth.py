@@ -1,0 +1,245 @@
+"""管理员认证路由（需求 3.1）。
+
+同时提供两类入口：
+
+- 页面路由（表单提交 + 重定向），供 Web 管理界面使用。
+- JSON API 路由，返回统一响应体，供程序化调用使用。
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Request
+from fastapi.responses import RedirectResponse
+
+from bdm_core.errors import BdmError
+from bdm_web.deps import (
+    CurrentAdmin,
+    CurrentSession,
+    DbSession,
+    SessionsDep,
+    resolve_session,
+)
+from bdm_web.enums import ActorType, AuditEvent, AuditResult
+from bdm_web.middleware import client_ip
+from bdm_web.responses import ok
+from bdm_web.schemas import ChangePasswordRequest, LoginRequest
+from bdm_web.services import admin_auth, audit
+from bdm_web.templating import render
+
+router = APIRouter(tags=["auth-pages"])
+api = APIRouter(prefix="/api/v1/admin", tags=["admin-auth"])
+
+
+# --------------------------------------------------------------------------
+# 页面路由
+# --------------------------------------------------------------------------
+@router.get("/setup", include_in_schema=False)
+def setup_page(request: Request, db: DbSession) -> object:
+    """首次初始化页面；若已存在管理员则跳转登录。"""
+    if admin_auth.has_admin(db):
+        return RedirectResponse("/login", status_code=303)
+    return render(request, "setup.html", {"error": None})
+
+
+@router.post("/setup", include_in_schema=False)
+async def setup_submit(request: Request, db: DbSession, sessions: SessionsDep) -> object:
+    """处理初始化表单提交。"""
+    if admin_auth.has_admin(db):
+        return RedirectResponse("/login", status_code=303)
+
+    form = await request.form()
+    username = str(form.get("username", "")).strip()
+    password = str(form.get("password", ""))
+    confirm = str(form.get("confirm_password", ""))
+    if password != confirm:
+        return render(request, "setup.html", {"error": "两次输入的密码不一致"})
+
+    try:
+        admin = admin_auth.create_admin(db, username, password)
+    except BdmError as exc:
+        return render(request, "setup.html", {"error": exc.message})
+
+    audit.record(
+        db,
+        event=AuditEvent.ADMIN_LOGIN,
+        actor_type=ActorType.ADMIN,
+        actor_id=admin.username,
+        result=AuditResult.SUCCESS,
+        message="初始化管理员账户",
+        ip=client_ip(request.scope),
+    )
+    db.commit()
+
+    session_id, _ = sessions.create(
+        db, admin, ip=client_ip(request.scope), user_agent=request.headers.get("user-agent", "")
+    )
+    db.commit()
+    response = RedirectResponse("/", status_code=303)
+    sessions.apply_cookie(response, sessions.sign(session_id))
+    return response
+
+
+@router.get("/login", include_in_schema=False)
+def login_page(request: Request, db: DbSession) -> object:
+    """登录页面；若尚未初始化管理员则跳转初始化。"""
+    if not admin_auth.has_admin(db):
+        return RedirectResponse("/setup", status_code=303)
+    return render(request, "login.html", {"error": None, "username": ""})
+
+
+@router.post("/login", include_in_schema=False)
+async def login_submit(request: Request, db: DbSession, sessions: SessionsDep) -> object:
+    """处理登录表单提交。"""
+    form = await request.form()
+    username = str(form.get("username", "")).strip()
+    password = str(form.get("password", ""))
+    ip = client_ip(request.scope)
+
+    try:
+        admin = admin_auth.authenticate(
+            db,
+            username=username,
+            password=password,
+            ip=ip,
+            limiter=request.app.state.login_limiter,
+        )
+    except BdmError as exc:
+        db.commit()
+        return render(request, "login.html", {"error": exc.message, "username": username})
+
+    session_id, _ = sessions.create(
+        db, admin, ip=ip, user_agent=request.headers.get("user-agent", "")
+    )
+    audit.record(
+        db,
+        event=AuditEvent.ADMIN_LOGIN,
+        actor_type=ActorType.ADMIN,
+        actor_id=admin.username,
+        result=AuditResult.SUCCESS,
+        message="管理员登录成功",
+        ip=ip,
+    )
+    db.commit()
+    response = RedirectResponse("/", status_code=303)
+    sessions.apply_cookie(response, sessions.sign(session_id))
+    return response
+
+
+@router.post("/logout", include_in_schema=False)
+async def logout_submit(request: Request, db: DbSession, sessions: SessionsDep) -> object:
+    """注销当前会话并跳转登录页。"""
+    session = resolve_session(request, db, sessions)
+    if session is not None:
+        sessions.revoke(db, session)
+        audit.record(
+            db,
+            event=AuditEvent.ADMIN_LOGOUT,
+            actor_type=ActorType.ADMIN,
+            actor_id=str(session.admin_id),
+            result=AuditResult.SUCCESS,
+            message="管理员退出登录",
+            ip=client_ip(request.scope),
+        )
+        db.commit()
+
+    response = RedirectResponse("/login", status_code=303)
+    sessions.clear_cookie(response)
+    return response
+
+
+# --------------------------------------------------------------------------
+# JSON API
+# --------------------------------------------------------------------------
+@api.post("/login", summary="管理员登录")
+async def api_login(
+    payload: LoginRequest,
+    request: Request,
+    db: DbSession,
+    sessions: SessionsDep,
+) -> object:
+    """以 JSON 方式登录，成功后同样下发会话 Cookie。"""
+    ip = client_ip(request.scope)
+    admin = admin_auth.authenticate(
+        db, username=payload.username, password=payload.password, ip=ip,
+        limiter=request.app.state.login_limiter,
+    )
+    session_id, _ = sessions.create(
+        db, admin, ip=ip, user_agent=request.headers.get("user-agent", "")
+    )
+    audit.record(
+        db,
+        event=AuditEvent.ADMIN_LOGIN,
+        actor_type=ActorType.ADMIN,
+        actor_id=admin.username,
+        result=AuditResult.SUCCESS,
+        message="管理员登录成功",
+        ip=ip,
+    )
+    db.commit()
+    response = ok({"username": admin.username})
+    sessions.apply_cookie(response, sessions.sign(session_id))
+    return response
+
+
+@api.post("/logout", summary="管理员退出")
+def api_logout(
+    request: Request,
+    db: DbSession,
+    sessions: SessionsDep,
+    session: CurrentSession,
+) -> object:
+    """注销当前会话。"""
+    sessions.revoke(db, session)
+    audit.record(
+        db,
+        event=AuditEvent.ADMIN_LOGOUT,
+        actor_type=ActorType.ADMIN,
+        actor_id=str(session.admin_id),
+        result=AuditResult.SUCCESS,
+        message="管理员退出登录",
+        ip=client_ip(request.scope),
+    )
+    db.commit()
+    response = ok({"logged_out": True})
+    sessions.clear_cookie(response)
+    return response
+
+
+@api.get("/status", summary="查询管理员状态")
+def api_status(
+    db: DbSession,
+    session: CurrentSession,
+    admin: CurrentAdmin,
+) -> object:
+    """返回当前管理员与初始化状态。"""
+    return ok(
+        {
+            "initialized": True,
+            "username": admin.username,
+            "has_baidu_account": False,
+            "csrf_token": session.csrf_token,
+        }
+    )
+
+
+@api.post("/password", summary="修改管理员密码")
+async def api_change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    db: DbSession,
+    sessions: SessionsDep,
+    admin: CurrentAdmin,
+) -> object:
+    """修改管理员密码，并使全部会话失效（需求 3.1.2）。"""
+    admin_auth.change_password(
+        db,
+        admin,
+        old_password=payload.old_password,
+        new_password=payload.new_password,
+        ip=client_ip(request.scope),
+    )
+    sessions.revoke_all(db, admin.id)
+    db.commit()
+    response = ok({"changed": True})
+    sessions.clear_cookie(response)
+    return response

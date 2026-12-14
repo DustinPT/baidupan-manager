@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}设备详情 - {{ app_name }}{% endblock %}
+
+{% block content %}
+<h1 class="page-title">设备详情</h1>
+
+<p><a class="btn btn-ghost" href="/devices">← 返回设备列表</a></p>
+
+<section class="card">
+  <h2 class="card-title">设备信息</h2>
+  <dl class="kv">
+    <dt>设备名称</dt><dd>{{ device.name }}</dd>
+    <dt>设备 ID</dt><dd class="mono small">{{ device.device_uid }}</dd>
+    <dt>备注</dt><dd>{{ device.note or '-' }}</dd>
+    <dt>状态</dt>
+    <dd>
+      {% if device.status == 'active' %}<span class="badge badge-ok">已授权</span>
+      {% elif device.status == 'revoking' %}<span class="badge badge-warn">撤销中</span>
+      {% else %}<span class="badge badge-off">已撤销</span>{% endif %}
+    </dd>
+    <dt>操作系统</dt><dd>{{ device.os_name or '-' }}{% if device.os_arch %} / {{ device.os_arch }}{% endif %}</dd>
+    <dt>客户端版本</dt><dd>{{ device.client_version or '-' }}</dd>
+    <dt>最近访问</dt><dd>{{ device.last_seen_at | dt }}</dd>
+    <dt>最近 IP</dt><dd class="mono small">{{ device.last_seen_ip or '-' }}</dd>
+    <dt>创建时间</dt><dd>{{ device.created_at | dt }}</dd>
+  </dl>
+</section>
+
+{% if device.status != 'revoked' %}
+<section class="card">
+  <h2 class="card-title">修改设备信息</h2>
+  <form method="post" action="/devices/{{ device.id }}/rename" class="form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field"><span>设备名称</span><input type="text" name="name" value="{{ device.name }}" required maxlength="128"></label>
+    <label class="field"><span>备注</span><input type="text" name="note" value="{{ device.note }}" maxlength="255"></label>
+    <button type="submit" class="btn btn-primary">保存</button>
+  </form>
+
+  <div class="actions">
+    <form method="post" action="/devices/{{ device.id }}/rotate" class="inline-form"
+          onsubmit="return confirm('确认轮换 API Key？旧 Key 将立即失效。');">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn">轮换 API Key</button>
+    </form>
+    <form method="post" action="/devices/{{ device.id }}/revoke" class="inline-form"
+          onsubmit="return confirm('确认撤销该设备？将立即失效其 API Key 并触发百度 Token 轮换。');">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-danger">撤销设备</button>
+    </form>
+  </div>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2 class="card-title">API Key 记录</h2>
+  {% if api_keys %}
+  <table class="table">
+    <thead>
+      <tr>
+        <th>Key 摘要</th>
+        <th>状态</th>
+        <th>创建时间</th>
+        <th>过期时间</th>
+        <th>轮换时间</th>
+        <th>撤销时间</th>
+        <th>最近使用</th>
+        <th>最近 IP</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for key in api_keys %}
+      <tr>
+        <td class="mono small">{{ key.key_digest or '-' }}</td>
+        <td>
+          {% if key.status == 'active' %}<span class="badge badge-ok">有效</span>
+          {% elif key.status == 'rotated' %}<span class="badge badge-warn">已轮换</span>
+          {% else %}<span class="badge badge-off">已撤销</span>{% endif %}
+        </td>
+        <td class="small">{{ key.created_at | dt }}</td>
+        <td class="small">{{ key.expires_at | dt }}</td>
+        <td class="small">{{ key.rotated_at | dt }}</td>
+        <td class="small">{{ key.revoked_at | dt }}</td>
+        <td class="small">{{ key.last_used_at | dt }}</td>
+        <td class="mono small">{{ key.last_used_ip or '-' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">暂无 API Key 记录。</p>
+  {% endif %}
+</section>
+{% endblock %}

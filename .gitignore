@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# 运行数据（数据与程序分离，见需求 12.3）
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# 本地环境配置与密钥，禁止提交
+.env
+.env.local
+*.pem
+*.key
+
+# 上传下载临时与任务状态
+.bdm/
+*.bdmtmp
+
+# 系统
+.DS_Store
+.screenshots/

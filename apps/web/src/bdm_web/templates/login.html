@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}管理员登录 - {{ app_name }}{% endblock %}
+
+{% block content %}
+<section class="card card-narrow">
+  <h1 class="card-title">管理员登录</h1>
+  <p class="muted">请使用部署时初始化的管理员账户登录。</p>
+  <form method="post" action="/login" class="form">
+    <label class="field">
+      <span>用户名</span>
+      <input type="text" name="username" value="{{ username }}" required autofocus autocomplete="username">
+    </label>
+    <label class="field">
+      <span>密码</span>
+      <input type="password" name="password" required autocomplete="current-password">
+    </label>
+    <button type="submit" class="btn btn-primary btn-block">登录</button>
+  </form>
+</section>
+{% endblock %}
