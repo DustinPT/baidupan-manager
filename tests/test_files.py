@@ -236,7 +236,9 @@ def test_filemanager_out_of_scope_errno_is_mapped() -> None:
     assert excinfo.value.errno == 20020
     assert excinfo.value.code == ApiCode.FORBIDDEN
     assert excinfo.value.exit_code == ExitCode.FORBIDDEN
-    assert excinfo.value.message == "路径不在允许的访问范围内"
+    assert excinfo.value.message == (
+        "路径不在允许的访问范围内（删除/移动/复制/重命名仅支持 /apps/{appname} 目录下的文件）"
+    )
 
 
 def test_rename_sends_newname() -> None:

@@ -33,7 +33,10 @@ ERRNO_MAP: dict[int, tuple[ApiCode, str]] = {
     102: (ApiCode.FORBIDDEN, "无权限操作该目录"),
     # 官方错误码表：路径不在允许的访问范围内。常见于 method=filemanager
     # （删除/移动/复制/重命名）操作 /apps/{appname} 之外的文件。
-    20020: (ApiCode.FORBIDDEN, "路径不在允许的访问范围内"),
+    20020: (
+        ApiCode.FORBIDDEN,
+        "路径不在允许的访问范围内（删除/移动/复制/重命名仅支持 /apps/{appname} 目录下的文件）",
+    ),
     # OAuth（目录授权）相关错误码，见官方《快速授权》文档错误码表
     20025: (ApiCode.PARAMETER_ERROR, "缺少 client_id、client_secret、code 或 redirect_uri"),
     20030: (ApiCode.PARAMETER_ERROR, "redirect_uri 与应用配置不匹配"),
