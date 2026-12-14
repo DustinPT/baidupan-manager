@@ -1,0 +1,190 @@
+# 百度网盘个人管理服务（bdm）
+
+一套自托管的百度网盘个人管理工具，由一个 **Web 控制面** 与一个 **CLI 数据面** 组成：
+
+- **Web 控制面**（`bdm-web`）：管理员登录、百度账号目录授权、Access Token 状态与续期、CLI 设备授权与撤销。**不提供网盘文件浏览**。
+- **CLI 数据面**（`bdm`）：登录、查看账号与设备、上传下载与文件管理。**文件内容直连百度网盘 API，不经过 Web 服务**，因此大文件传输不受服务端带宽影响。
+
+> 完整需求与设计以 [需求规格说明书](百度网盘个人管理服务与%20CLI%20需求规格说明书.md) 为准；实现规格与任务清单见 [.trae/specs/build-baidupan-manager-v1/](.trae/specs/build-baidupan-manager-v1/)。
+
+## 功能概览
+
+- 百度账号**目录授权**：授权页携带 `show_dir=1`，由用户在百度侧选择授权目录，服务端以 `authorized_paths` 为访问边界。
+- **Token 生命周期管理**：服务端加密存储 Token、按过期时间提前续期、刷新失败重试；CLI 侧 Token 失效自动刷新后重试。
+- **CLI 设备授权**：Web 生成 API Key 并绑定设备，支持轮换、重命名与撤销；撤销后本地凭证立即失效（`token_version` 同步）。
+- **文件操作**：`ls / tree / search / stat / mkdir / rm / mv / cp / rename`。
+- **上传下载**：分片上传、秒传、断点续传、并发、冲突策略（`fail / overwrite / rename`）、下载完整性校验（大小 + MD5）。
+- **安全**：凭证加密存储、密钥不下发 CLI、日志脱敏、登录与 API Key 失败限流、审计日志。
+- **运维**：Docker Compose 部署、SQLite 与密钥在线备份/恢复、CLI 跨平台独立可执行文件构建。
+
+## 架构与目录结构
+
+采用 `uv` workspace 单仓多包，四个可独立发布的包：
+
+```
+apps/
+  web/      bdm-web    Web 控制面（FastAPI + Jinja2 + SQLite，APScheduler 续期调度）
+  cli/      bdm-cli    CLI 数据面（Typer + Rich，直连百度 API）
+packages/
+  core/     bdm-core   公共库（配置、错误码、加密、日志脱敏）
+  baidu_sdk/ bdm-baidu 百度网盘 SDK（OAuth、文件、上传、下载、用户信息）
+scripts/    build_cli.py   使用 PyInstaller 构建 CLI 独立可执行文件
+tests/      单元与集成测试
+```
+
+## 环境要求
+
+- Python `3.12`
+- [uv](https://docs.astral.sh/uv/)（用于依赖与虚拟环境管理）
+
+## 快速开始
+
+### 1. 安装依赖
+
+```bash
+uv sync --all-packages
+```
+
+### 2. 配置环境变量
+
+```bash
+cp .env.example .env
+```
+
+生成并填写关键密钥（其余项见下文「配置说明」）：
+
+```bash
+# 凭证加密密钥（Fernet，44 位 base64）
+uv run python -m bdm_core.crypto
+```
+
+必填/建议项：
+
+- `BDM_BAIDU_APP_KEY`、`BDM_BAIDU_SECRET_KEY`：百度开放平台应用凭证（仅服务端持有）。
+- `BDM_PUBLIC_BASE_URL`：对外可访问的地址，用于拼接 OAuth `redirect_uri`（需与百度应用配置一致）。
+- `BDM_SECRET_KEY`：会话签名密钥。
+- `BDM_ENCRYPTION_KEY`：Token 加密密钥。
+- `BDM_INIT_ADMIN_USERNAME` / `BDM_INIT_ADMIN_PASSWORD`：**仅在数据库无管理员时生效**，创建后应清空。
+
+### 3. 启动 Web 控制面
+
+```bash
+uv run bdm-web            # 或：uv run python -m bdm_web
+```
+
+默认监听 `BDM_HOST:BDM_PORT`（模板为 `0.0.0.0:8000`）。首次访问会引导到 `/setup` 创建管理员；也可通过 `BDM_INIT_ADMIN_*` 预置。健康检查：`GET /healthz`。
+
+### 4. 绑定百度账号
+
+登录后在 **账号** 页面发起「绑定百度账号」，浏览器会跳转到百度授权页并**展示目录选择**；选定授权目录后回调完成绑定，服务端仅能访问 `authorized_paths` 内的目录。
+
+### 5. 授权 CLI 设备并登录
+
+1. 在 **设备** 页面创建 CLI 设备，获得 API Key。
+2. 在命令行导入凭证：
+
+```bash
+uv run bdm login --server https://<your-domain> --api-key <API_KEY>
+uv run bdm auth status
+```
+
+也支持通过环境变量非交互式使用：`BDM_SERVER`、`BDM_API_KEY`。
+
+## CLI 使用
+
+全局参数：`--json`、`--quiet/-q`、`--verbose`、`--server/-s`、`--timeout`、`--no-progress`、`--yes/-y`、`--overwrite`、`--resume`、`--parallel`。
+
+| 命令 | 说明 |
+| --- | --- |
+| `bdm login / logout` | 导入 / 清除本地凭证 |
+| `bdm auth status` | 查看登录状态、设备信息、Token 状态与授权目录 |
+| `bdm version` | 查看 CLI 版本 |
+| `bdm whoami` | 查看百度账号信息 |
+| `bdm quota` | 查看容量配额 |
+| `bdm ls [path]` | 列出目录 |
+| `bdm tree [path]` | 以树形展示目录 |
+| `bdm search <keyword>` | 搜索文件 |
+| `bdm stat <path>` | 查看路径详情 |
+| `bdm mkdir <path...>` | 创建目录 |
+| `bdm rm <path...>` | 删除 |
+| `bdm mv / cp <src...> <dest>` | 移动 / 复制 |
+| `bdm rename <path> <newname>` | 重命名 |
+| `bdm upload <src...> [dest]` | 上传（支持 `--recursive`、`--ondup fail/overwrite/rename`） |
+| `bdm download <remote...> <local>` | 下载（大文件流式，输出为临时文件，校验通过后原子落盘） |
+| `bdm device list` | 查看当前设备信息 |
+
+示例：
+
+```bash
+# 递归上传目录，重名自动改名
+uv run bdm upload ./photos /backup --recursive --ondup rename
+
+# 下载多个文件到本地目录
+uv run bdm download /temp/a.pdf /temp/b.pdf ./downloads
+```
+
+**退出码**（需求 8.5）：`0` 成功、`1` 通用错误、`2` 用法错误、`3` 未认证、`4` 无权限、`5` 未找到、`6` 冲突、`7` 网络错误、`8` 传输失败、`9` 已取消。
+
+## 配置说明
+
+配置统一由 `bdm_core.config` 从环境变量 / `.env` 读取，常用项：
+
+| 变量 | 说明 |
+| --- | --- |
+| `BDM_HOST` / `BDM_PORT` | Web 监听地址与端口 |
+| `BDM_ENV` / `BDM_DEBUG` | 运行环境（`development` / `production`）与调试开关 |
+| `BDM_PUBLIC_BASE_URL` | 对外访问地址，用于 OAuth 回调 |
+| `BDM_DATA_DIR` | 数据目录（SQLite、日志、密钥） |
+| `BDM_SECRET_KEY` / `BDM_ENCRYPTION_KEY` | 会话签名密钥 / Token 加密密钥 |
+| `BDM_BAIDU_APP_KEY` / `BDM_BAIDU_SECRET_KEY` | 百度开放平台应用凭证 |
+| `BDM_BAIDU_AUTHORIZE_URL` | 授权页地址（默认 `https://pan.baidu.com/union/oauth/authorize`） |
+| `BDM_BAIDU_TOKEN_URL` / `BDM_BAIDU_REFRESH_TOKEN_URL` | Code 兑换 / Token 续期端点 |
+| `BDM_BAIDU_SCOPE` | 授权范围（默认 `nd_open_read,nd_open_write`） |
+| `BDM_BAIDU_SHOW_DIR` | 置 `1` 时要求用户选择授权目录 |
+| `BDM_TOKEN_REFRESH_AHEAD` | 提前续期阈值（秒） |
+| `BDM_SESSION_MAX_AGE` / `BDM_SESSION_IDLE_TIMEOUT` | Web 会话有效期 / 空闲超时（秒） |
+| `BDM_LOGIN_MAX_ATTEMPTS` 等 | 登录与 API Key 失败限流 |
+
+> `.env` 含密钥，已被 `.gitignore` 排除，切勿提交。
+
+## 开发与质量
+
+```bash
+uv run ruff check .            # 代码风格与静态检查
+uv run mypy apps packages      # 类型检查
+uv run pytest                  # 运行测试
+```
+
+CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）在推送 `main`、打 `v*` 标签与 PR 时执行上述检查，并构建 macOS / Linux / Windows 多平台 CLI 产物。
+
+## 构建 CLI 独立可执行文件
+
+```bash
+uv run python scripts/build_cli.py --onefile --smoke   # 单文件 + 冒烟验证，产物 dist/bdm
+```
+
+基于 PyInstaller，产物不依赖目标机器的 Python 环境；`--smoke` 会在隔离配置目录下校验 `version` 输出与未登录退出码。
+
+## Docker 部署
+
+```bash
+cp .env.example .env      # 填写密钥与百度应用凭证
+docker compose up -d --build
+docker compose logs -f web
+docker compose ps
+```
+
+- 数据持久化在命名卷 `bdm-data`（容器内 `/data`），重建容器不丢失；迁移时备份/恢复到该卷。
+- 在线备份/恢复（一次性运维容器）：
+
+```bash
+docker compose --profile tools run --rm backup backup
+docker compose --profile tools run --rm backup restore --backup /data/backups/<file>.tar.gz --force
+```
+
+## 安全说明
+
+- 百度 Token 以 Fernet 加密后存入数据库；`BDM_BAIDU_SECRET_KEY` 仅服务端持有，不下发 CLI。
+- CLI 本地凭证优先写入系统密钥设施（macOS Keychain / Windows Credential Manager / Linux Secret Service），不可用时退化到仅当前用户可读写的文件。
+- 所有涉及 `access_token` 的请求日志均经脱敏处理。
+- Web 管理页面启用会话、CSRF、CSP 与失败限流；关键操作写入审计日志。
