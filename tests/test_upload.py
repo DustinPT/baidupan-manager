@@ -312,10 +312,10 @@ def test_upload_single_file_success(
     assert payload["failed"] == []
 
 
-def test_upload_skips_mkdir_for_existing_ancestors(
+def test_upload_delegates_target_dir_creation_to_sdk(
     tmp_path: Path, cli_config_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """目录授权下，已存在的祖先目录不得再次创建（否则会触发 errno=102）。"""
+    """目录创建统一交给 SDK，由 SDK 跳过已存在层级以避免 errno=102。"""
     source = tmp_path / "a.txt"
     source.write_text("hello", encoding="utf-8")
     files, upload_api = _install_fake(monkeypatch, existing={"/apps", "/apps/looploop"})
@@ -323,22 +323,8 @@ def test_upload_skips_mkdir_for_existing_ancestors(
     result = _invoke("upload", str(source), "/apps/looploop")
 
     assert result.exit_code == int(ExitCode.SUCCESS), result.output
-    assert files.mkdirs == []
+    assert files.mkdirs == ["/apps/looploop"]
     assert upload_api.calls[0]["remote"] == "/apps/looploop/a.txt"
-
-
-def test_upload_creates_only_missing_dir_levels(
-    tmp_path: Path, cli_config_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """仅对缺失的目录层级发起创建，且逐级创建。"""
-    source = tmp_path / "a.txt"
-    source.write_text("hello", encoding="utf-8")
-    files, _upload_api = _install_fake(monkeypatch)
-
-    result = _invoke("upload", str(source), "/new/inner")
-
-    assert result.exit_code == int(ExitCode.SUCCESS), result.output
-    assert files.mkdirs == ["/new", "/new/inner"]
 
 
 def test_upload_conflict_fail_exit_code(

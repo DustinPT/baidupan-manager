@@ -1,0 +1,27 @@
+# 更新日志
+
+本项目的重要变更记录于此文件，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
+版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [0.1.0] - 2026-12-14
+
+首个版本，包含 Web 控制面与 CLI 数据面。
+
+### 新增
+
+- **Web 控制面**：管理员登录与初始化（`/setup`）、百度账号目录授权（`show_dir=1`，以 `authorized_paths` 为访问边界）、Token 状态与续期、CLI 设备授权与撤销、审计日志。
+- **百度 SDK**：OAuth（目录授权新协议 `code2token` / `refreshtoken`）、文件列表与搜索、文件详情、创建目录、删除/移动/复制/重命名、分片上传（秒传 + 断点续传）、流式下载与完整性校验。
+- **CLI**：`login/logout`、`auth status`、`version`、`whoami`、`quota`、`ls`、`tree`、`search`、`stat`、`mkdir`、`rm`、`mv`、`cp`、`rename`、`upload`、`download`、`device list`；支持 `--json` 输出与统一退出码。
+- **运维**：Dockerfile（多阶段、非 root、`/healthz`）、Docker Compose、SQLite 与密钥在线备份/恢复、GitHub Actions（静态检查、测试、多平台 CLI 构建）。
+
+### 修复
+
+- 上传 / 创建目录在百度「目录授权」下重复创建授权范围之外的祖先目录（如 `/apps`）导致 `errno=102`：`mkdir` 改为跳过已存在层级，仅创建缺失层级。
+- 下载对百度返回的非法 `md5`（非十六进制）误判失败：仅在 MD5 合法时校验，大小校验保持严格。
+- `upload` / `download` / `mkdir` / `rm` / `mv` / `cp` / `rename` 失败时只输出数量、无原因：统一追加「失败明细」表。
+- 未收录的百度 `errno` 被折叠为固定文案：保留原始错误码便于排查，并补充 `errno=102`（无权限操作该目录）映射。
+
+### 安全
+
+- 生产环境（`BDM_ENV=production`）强制 HTTPS 与 HSTS、关闭接口文档，并在启动时校验必填项，缺失即拒绝启动。
+- 百度 Token 以 Fernet 加密存储；`BDM_BAIDU_SECRET_KEY` 仅服务端持有；请求日志脱敏；登录与 API Key 失败限流。

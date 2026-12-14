@@ -165,6 +165,12 @@ uv run python scripts/build_cli.py --onefile --smoke   # 单文件 + 冒烟验�
 
 基于 PyInstaller，产物不依赖目标机器的 Python 环境；`--smoke` 会在隔离配置目录下校验 `version` 输出与未登录退出码。
 
+## 发版流程
+
+1. 更新 [CHANGELOG.md](CHANGELOG.md) 与各包版本号。
+2. 提交后打标签并推送：`git tag v0.1.0 && git push origin v0.1.0`。
+3. CI 在 `v*` 标签触发，校验静态检查与测试，并构建 macOS（arm64/amd64）、Linux（amd64/arm64）、Windows（amd64）的 CLI 可执行文件作为产物。
+
 ## Docker 部署
 
 ```bash
@@ -182,9 +188,26 @@ docker compose --profile tools run --rm backup backup
 docker compose --profile tools run --rm backup restore --backup /data/backups/<file>.tar.gz --force
 ```
 
+## 生产部署清单
+
+上线前逐项确认：
+
+1. `BDM_ENV=production`。该模式下服务强制 HTTPS（明文请求 308 重定向）、启用 HSTS、关闭 `/docs` 与 `/openapi.json`，并在**启动时校验必填项**：缺少 `BDM_BAIDU_APP_KEY`、`BDM_BAIDU_SECRET_KEY`，或 `BDM_PUBLIC_BASE_URL` 不是 HTTPS 地址时，进程直接拒绝启动并列出缺失项。
+2. `BDM_PUBLIC_BASE_URL` 为公网 HTTPS 地址，且与百度开放平台应用后台配置的 `redirect_uri` 完全一致，否则授权回调会失败。
+3. 通过环境变量显式提供 `BDM_SECRET_KEY` 与 `BDM_ENCRYPTION_KEY`（留空时服务会自动生成并 0600 持久化到数据目录，但多副本与迁移场景务必保持稳定不变）。
+4. 反向代理透传 `X-Forwarded-Proto: https`；`BDM_DATA_DIR` 挂载到持久卷。
+5. 首次启动后用 `/setup` 创建管理员，随后清空 `BDM_INIT_ADMIN_*`。
+6. 部署后验证 `/healthz` 返回 200。
+
+**副本数约束**：百度 Token 续期由秒级后台任务触发，多副本同时调度是安全的——真正的一次性互斥由数据库刷新锁保证（同一时刻仅一个实例实际执行刷新）。因此多副本 / 多 worker 部署无需额外配置；若希望仅由一个实例承担调度，可在其余副本设置 `BDM_TOKEN_SCHEDULER_ENABLED=false`。
+
 ## 安全说明
 
 - 百度 Token 以 Fernet 加密后存入数据库；`BDM_BAIDU_SECRET_KEY` 仅服务端持有，不下发 CLI。
 - CLI 本地凭证优先写入系统密钥设施（macOS Keychain / Windows Credential Manager / Linux Secret Service），不可用时退化到仅当前用户可读写的文件。
 - 所有涉及 `access_token` 的请求日志均经脱敏处理。
 - Web 管理页面启用会话、CSRF、CSP 与失败限流；关键操作写入审计日志。
+
+## 开源协议
+
+本项目采用 [MIT](LICENSE) 协议。变更记录见 [CHANGELOG.md](CHANGELOG.md)。

@@ -66,6 +66,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app(settings: Settings | None = None) -> FastAPI:
     """创建并返回 FastAPI 应用实例。"""
     settings = settings or get_settings()
+    settings.validate_for_production()
     settings.ensure_data_dir()
 
     secret_key = resolve_secret_key(settings)

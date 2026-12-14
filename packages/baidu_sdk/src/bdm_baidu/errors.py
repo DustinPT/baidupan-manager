@@ -29,6 +29,11 @@ ERRNO_MAP: dict[int, tuple[ApiCode, str]] = {
     31064: (ApiCode.PARAMETER_ERROR, "请求参数错误"),
     31023: (ApiCode.PARAMETER_ERROR, "请求参数错误"),
     31034: (ApiCode.RATE_LIMITED, "请求过于频繁"),
+    # 目录授权下操作授权范围之外的目录（社区整理，百度官方错误码表未收录）
+    102: (ApiCode.FORBIDDEN, "无权限操作该目录"),
+    # 官方错误码表：路径不在允许的访问范围内。常见于 method=filemanager
+    # （删除/移动/复制/重命名）操作 /apps/{appname} 之外的文件。
+    20020: (ApiCode.FORBIDDEN, "路径不在允许的访问范围内"),
     # OAuth（目录授权）相关错误码，见官方《快速授权》文档错误码表
     20025: (ApiCode.PARAMETER_ERROR, "缺少 client_id、client_secret、code 或 redirect_uri"),
     20030: (ApiCode.PARAMETER_ERROR, "redirect_uri 与应用配置不匹配"),

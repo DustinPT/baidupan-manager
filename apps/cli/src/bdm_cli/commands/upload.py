@@ -292,26 +292,22 @@ def _stat_call(path: str) -> Callable[[Any], BaiduFile]:
 
 
 def _ensure_dir(session: BaiduSession, remote_dir: str) -> None:
-    """确保远程目录存在（仅创建缺失的层级）。
+    """确保远程目录存在。
 
-    在百度「目录授权」下，重复创建已存在的系统级祖先目录（如 ``/apps``）会因
-    不在授权写范围内而返回 ``errno=102``，因此这里逐级判断，仅为真正不存在的
-    层级发起创建请求，避免误触授权范围之外的目录。
+    目录创建统一交给 SDK：其 ``mkdir`` 会跳过已存在的层级，避免在百度
+    「目录授权」下重复创建授权范围之外的祖先目录（如 ``/apps``）而报
+    ``errno=102``。
     """
     if not remote_dir or remote_dir == "/":
         return
-    current = ""
-    for part in (p for p in remote_dir.strip("/").split("/") if p):
-        current = f"{current}/{part}"
-        if _remote_stat(session, current) is None:
-            session.execute(_mkdir_call(current))
+    session.execute(_mkdir_call(remote_dir))
 
 
 def _mkdir_call(path: str) -> Callable[[Any], int]:
-    """返回绑定 ``path`` 的 mkdir 调用闭包（仅创建单级目录）。"""
+    """返回绑定 ``path`` 的 mkdir 调用闭包（父级缺失时自动创建）。"""
 
     def call(client: Any) -> int:
-        return client.files.mkdir(path, exist_ok=True, parents=False)
+        return client.files.mkdir(path, exist_ok=True, parents=True)
 
     return call
 

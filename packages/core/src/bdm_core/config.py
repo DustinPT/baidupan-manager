@@ -100,6 +100,24 @@ class Settings(BaseSettings):
         self.data_dir.mkdir(parents=True, exist_ok=True)
         return self.data_dir
 
+    def validate_for_production(self) -> None:
+        """生产环境启动前的必填项校验，缺失即中止启动（避免带病上线）。
+
+        OAuth 回调与账号绑定强依赖这些配置，缺失时只会在用户操作阶段才暴露
+        问题，因此在生产环境启动时提前失败并列出缺失项。
+        """
+        if not self.is_production:
+            return
+        problems: list[str] = []
+        if not self.baidu_app_key.strip():
+            problems.append("BDM_BAIDU_APP_KEY")
+        if not self.baidu_secret_key.strip():
+            problems.append("BDM_BAIDU_SECRET_KEY")
+        if not self.public_base_url.startswith("https://"):
+            problems.append("BDM_PUBLIC_BASE_URL（生产必须为 https 地址）")
+        if problems:
+            raise ValueError("生产环境配置不完整：" + "；".join(problems))
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

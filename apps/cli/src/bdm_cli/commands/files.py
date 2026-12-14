@@ -236,9 +236,11 @@ def mkdir(
         }
         context.renderer.emit(
             payload,
-            render=lambda console: console.print(
+            render=lambda console: _render_operation_result(
+                console,
                 f"[green]已创建 {len(created)} 个目录[/green]"
-                + (f"，失败 {len(failures)} 个" if failures else "")
+                + (f"，失败 {len(failures)} 个" if failures else ""),
+                payload,
             ),
         )
         _raise_failures(failures)
@@ -286,10 +288,12 @@ def rm(
         }
         context.renderer.emit(
             payload,
-            render=lambda console: console.print(
+            render=lambda console: _render_operation_result(
+                console,
                 f"[green]已删除 {len(deleted)} 个对象[/green]"
                 + (f"，{len(blocked)} 个被拒绝" if blocked else "")
-                + (f"，{len(failures)} 个失败" if failures else "")
+                + (f"，{len(failures)} 个失败" if failures else ""),
+                payload,
             ),
         )
         _raise_failures(failures)
@@ -333,8 +337,11 @@ def rename(
         payload, failures = _operation_payload(results, key="renamed")
         context.renderer.emit(
             payload,
-            render=lambda console: console.print(
+            render=lambda console: _render_operation_result(
+                console,
                 f"[green]已重命名 {len(payload['renamed'])} 个对象[/green]"
+                + (f"，失败 {len(failures)} 个" if failures else ""),
+                payload,
             ),
         )
         _raise_failures(failures)
@@ -368,8 +375,11 @@ def _run_transfer(
         verb = "移动" if opera == "move" else "复制"
         context.renderer.emit(
             payload,
-            render=lambda console: console.print(
+            render=lambda console: _render_operation_result(
+                console,
                 f"[green]已{verb} {len(payload[key])} 个对象[/green]"
+                + (f"，失败 {len(failures)} 个" if failures else ""),
+                payload,
             ),
         )
         _raise_failures(failures)
@@ -420,6 +430,22 @@ def _failure_error(errno: int, message: str) -> BdmError:
     """将百度 errno 与错误信息转换为携带退出码的业务错误。"""
     code, mapped = ERRNO_MAP.get(errno, (ApiCode.UPSTREAM_ERROR, "操作失败"))
     return BdmError(code, message or mapped)
+
+
+def _render_operation_result(
+    console: Any, summary: str, payload: dict[str, Any]
+) -> None:
+    """输出操作摘要，并在存在失败项时追加失败明细表（路径 + 原因）。"""
+    console.print(summary)
+    failures = payload.get("failed") or []
+    if not failures:
+        return
+    table = Table(title="失败明细", title_style="red")
+    table.add_column("路径")
+    table.add_column("原因")
+    for item in failures:
+        table.add_row(str(item.get("path", "")), str(item.get("message", "")))
+    console.print(table)
 
 
 def _confirm_delete(context: CliContext, yes: bool, targets: list[str]) -> bool:

@@ -24,7 +24,7 @@ from bdm_baidu.http import PAN_HOST, BaiduHttp
 from bdm_baidu.user import BaiduQuota, BaiduUserInfo
 from bdm_cli.commands import files as cli_files
 from bdm_cli.main import app as cli_app
-from bdm_core.errors import ExitCode
+from bdm_core.errors import ApiCode, ExitCode
 
 runner = CliRunner()
 
@@ -134,16 +134,55 @@ def test_stat_found_and_missing() -> None:
 
 
 def test_mkdir_creates_parent_chain() -> None:
-    paths: list[str] = []
+    created: list[str] = []
+    listed: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        paths.append(dict(httpx.QueryParams(request.content.decode()))["path"])
+        if request.method == "GET":
+            listed.append(request.url.params.get("dir", ""))
+            # 列表查询一律返回空目录，模拟各级目录均不存在
+            return httpx.Response(200, json={"errno": 0, "list": []})
+        created.append(dict(httpx.QueryParams(request.content.decode()))["path"])
         return httpx.Response(200, json={"errno": 0, "fsid": 99})
 
     fsid = _files_api(handler).mkdir("/a/b/c")
 
-    assert paths == ["/a", "/a/b", "/a/b/c"]
+    assert created == ["/a", "/a/b", "/a/b/c"]
+    assert listed == ["/", "/a"]
     assert fsid == 99
+
+
+def test_mkdir_skips_existing_ancestors() -> None:
+    """目录授权下已存在的祖先目录不得重复创建（否则会触发 errno=102）。"""
+    created: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            directory = request.url.params.get("dir", "")
+            entries = {
+                "/": [_entry(1, "apps", isdir=1)],
+                "/apps": [_entry(2, "looploop", isdir=1)],
+            }.get(directory, [])
+            return httpx.Response(200, json={"errno": 0, "list": entries})
+        created.append(dict(httpx.QueryParams(request.content.decode()))["path"])
+        return httpx.Response(200, json={"errno": 0, "fsid": 55})
+
+    fsid = _files_api(handler).mkdir("/apps/looploop/new")
+
+    assert created == ["/apps/looploop/new"]
+    assert fsid == 55
+
+
+def test_mkdir_parents_false_only_touches_target() -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={"errno": 0, "fsid": 3})
+
+    assert _files_api(handler).mkdir("/x/y", parents=False) == 3
+    assert len(calls) == 1
+    assert calls[0].method == "POST"
 
 
 def test_mkdir_exist_ok_swallows_conflict() -> None:
@@ -183,6 +222,21 @@ def test_filemanager_parses_per_path_results() -> None:
     assert seen["dst"] == "/target"
     assert seen["ondup"] == "newcopy"
     assert json.loads(seen["filelist"]) == ["/a.txt", "/b.txt"]
+
+
+def test_filemanager_out_of_scope_errno_is_mapped() -> None:
+    """filemanager 操作授权范围之外的路径返回 errno=20020，应映射为权限错误。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"errno": 20020, "info": []})
+
+    with pytest.raises(BaiduApiError) as excinfo:
+        _files_api(handler).delete(["/temp/bdm-smoke"])
+
+    assert excinfo.value.errno == 20020
+    assert excinfo.value.code == ApiCode.FORBIDDEN
+    assert excinfo.value.exit_code == ExitCode.FORBIDDEN
+    assert excinfo.value.message == "路径不在允许的访问范围内"
 
 
 def test_rename_sends_newname() -> None:

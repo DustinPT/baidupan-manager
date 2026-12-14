@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from bdm_core.config import Settings
@@ -144,7 +145,9 @@ def test_logs_page_filters_by_time_type_and_result(settings: Settings) -> None:
 
 def test_production_enforces_https(settings: Settings) -> None:
     """需求 11.1 / 14.7：生产环境强制 HTTPS 并启用 HSTS。"""
-    prod = settings.model_copy(update={"env": "production"})
+    prod = settings.model_copy(
+        update={"env": "production", "public_base_url": "https://testserver"}
+    )
     with TestClient(create_app(prod), base_url="http://testserver") as client:
         # 明文请求被拒绝并重定向到 HTTPS，保留查询串
         resp = client.get("/login?next=/", follow_redirects=False)
@@ -159,6 +162,26 @@ def test_production_enforces_https(settings: Settings) -> None:
         # 健康检查豁免跳转，保证容器存活探测可用
         resp = client.get("/healthz", follow_redirects=False)
         assert resp.status_code == 200
+
+
+def test_production_fails_fast_on_missing_config(settings: Settings) -> None:
+    """生产环境缺少必填项时启动即失败，避免带病上线。"""
+    prod = settings.model_copy(
+        update={
+            "env": "production",
+            "public_base_url": "https://testserver",
+            "baidu_app_key": "",
+        }
+    )
+    with pytest.raises(ValueError, match="BDM_BAIDU_APP_KEY"):
+        create_app(prod)
+
+
+def test_development_skips_production_validation(settings: Settings) -> None:
+    """非生产环境不做必填项强校验。"""
+    dev = settings.model_copy(update={"baidu_app_key": "", "baidu_secret_key": ""})
+    with TestClient(create_app(dev)) as client:
+        assert client.get("/healthz").status_code == 200
 
 
 def test_account_page_shows_bind_button_when_unbound(settings: Settings) -> None:

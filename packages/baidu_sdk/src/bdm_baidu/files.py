@@ -21,6 +21,8 @@ ORDER_FIELDS = frozenset({"name", "time", "size"})
 MAX_PAGE_SIZE = 1000
 # 表示「已存在」的百度 errno
 _EXISTS_ERRNOS = frozenset({-8, -12})
+# 表示「不存在」的百度 errno
+_NOT_FOUND_ERRNOS = frozenset({-9, -11})
 
 
 @dataclass(slots=True)
@@ -221,14 +223,30 @@ class BaiduFileApi:
     def mkdir(self, path: str, *, exist_ok: bool = False, parents: bool = True) -> int:
         """创建目录，返回目录 fsid（需求 5.7）。
 
-        :param exist_ok: 目录已存在时是否视为成功。
-        :param parents: 是否自动创建缺失的父目录。
+        在百度「目录授权」下，授权范围之外的祖先目录（如 ``/apps``）不可写，
+        重复创建会返回 ``errno=102``。因此创建链中**已存在的层级一律跳过**，
+        仅对缺失层级发起创建请求；``exist_ok`` 只作用于最末一级目标目录。
+
+        :param exist_ok: 目标目录已存在时是否视为成功。
+        :param parents: 为 ``False`` 时只处理目标目录，不涉及父级。
         """
-        targets = _mkdir_chain(path) if parents else [path]
-        fsid = 0
-        for target in targets:
-            fsid = self._create_dir(target, exist_ok=exist_ok)
-        return fsid
+        levels = _mkdir_chain(path)
+        if not parents:
+            levels = levels[-1:]
+        for level in levels[:-1]:
+            if not self._dir_exists(level):
+                self._create_dir(level, exist_ok=True)
+        return self._create_dir(levels[-1], exist_ok=exist_ok)
+
+    def _dir_exists(self, path: str) -> bool:
+        """判断目录是否已存在；仅「不存在」返回 ``False``，其余错误照常抛出。"""
+        try:
+            self.stat(path)
+        except BaiduApiError as exc:
+            if exc.errno in _NOT_FOUND_ERRNOS:
+                return False
+            raise
+        return True
 
     def _create_dir(self, path: str, *, exist_ok: bool) -> int:
         response = self._http.post(
