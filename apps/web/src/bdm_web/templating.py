@@ -11,6 +11,7 @@ from typing import Any
 
 from fastapi.templating import Jinja2Templates
 
+from bdm_web.responses import NO_STORE_HEADERS
 from bdm_web.version import __version__
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -68,6 +69,8 @@ def render(
     request: Any,
     template_name: str,
     context: dict[str, Any] | None = None,
+    *,
+    no_store: bool = True,
     **extra: Any,
 ) -> Any:
     """渲染模板的便捷入口。
@@ -76,4 +79,8 @@ def render(
     """
     merged: dict[str, Any] = dict(context or {})
     merged.update(extra)
-    return templates.TemplateResponse(request, template_name, merged)
+    response = templates.TemplateResponse(request, template_name, merged)
+    if no_store:
+        for name, value in NO_STORE_HEADERS.items():
+            response.headers.setdefault(name, value)
+    return response

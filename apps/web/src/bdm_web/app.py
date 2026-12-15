@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from bdm_core.config import Settings, get_settings
@@ -100,7 +101,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestIDMiddleware)
     if settings.is_production:
         # 生产环境强制全站 HTTPS；置于最外层，明文请求在进入业务前即被重定向。
-        app.add_middleware(HttpsEnforcementMiddleware)
+        app.add_middleware(
+            HttpsEnforcementMiddleware,
+            trusted_proxy_ips=settings.trusted_proxy_ip_set,
+        )
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_host_list)
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 

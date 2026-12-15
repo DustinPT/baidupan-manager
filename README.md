@@ -82,6 +82,9 @@ uv run python -m bdm_core.crypto
 - `BDM_SECRET_KEY`：会话签名密钥。
 - `BDM_ENCRYPTION_KEY`：Token 加密密钥。
 - `BDM_INIT_ADMIN_USERNAME` / `BDM_INIT_ADMIN_PASSWORD`：**仅在数据库无管理员时生效**，创建后应清空。
+- `BDM_SETUP_TOKEN`：生产环境下访问 `/setup` 的一次性初始化口令；不打算开放网页初始化时可不配置，改用 `BDM_INIT_ADMIN_*` 预置管理员。
+- `BDM_TRUSTED_PROXY_IPS`：受信代理 IP 白名单，仅这些来源的 `X-Forwarded-For` / `X-Forwarded-Proto` 会被采信。
+- `BDM_ALLOWED_HOSTS`：允许访问的 Host 白名单，逗号分隔；未配置时会自动放行 `BDM_PUBLIC_BASE_URL` 的主机名及本地调试常用 Host。
 
 ### 3. 启动 Web 控制面
 
@@ -153,6 +156,7 @@ uvx bdm-cli download /temp/a.pdf /temp/b.pdf ./downloads
 | `BDM_PUBLIC_BASE_URL` | 对外访问地址，用于 OAuth 回调 |
 | `BDM_DATA_DIR` | 数据目录（SQLite、日志、密钥） |
 | `BDM_SECRET_KEY` / `BDM_ENCRYPTION_KEY` | 会话签名密钥 / Token 加密密钥 |
+| `BDM_SETUP_TOKEN` | 生产环境访问 `/setup` 所需的一次性初始化口令 |
 | `BDM_BAIDU_APP_KEY` / `BDM_BAIDU_SECRET_KEY` | 百度开放平台应用凭证 |
 | `BDM_BAIDU_AUTHORIZE_URL` | 授权页地址（默认 `https://pan.baidu.com/union/oauth/authorize`） |
 | `BDM_BAIDU_TOKEN_URL` / `BDM_BAIDU_REFRESH_TOKEN_URL` | Code 兑换 / Token 续期端点 |
@@ -161,6 +165,8 @@ uvx bdm-cli download /temp/a.pdf /temp/b.pdf ./downloads
 | `BDM_TOKEN_REFRESH_AHEAD` | 提前续期阈值（秒） |
 | `BDM_SESSION_MAX_AGE` / `BDM_SESSION_IDLE_TIMEOUT` | Web 会话有效期 / 空闲超时（秒） |
 | `BDM_LOGIN_MAX_ATTEMPTS` 等 | 登录与 API Key 失败限流 |
+| `BDM_TRUSTED_PROXY_IPS` | 受信代理 IP 白名单，仅这些来源的转发头会被采信 |
+| `BDM_ALLOWED_HOSTS` | 允许访问的 Host 白名单，逗号分隔 |
 
 > `.env` 含密钥，已被 `.gitignore` 排除，切勿提交。
 
@@ -219,6 +225,9 @@ uvx bdm-web==0.1.1      # 锁定版本；去掉版本号则跟随最新版
 | `BDM_SECRET_KEY` | 会话签名密钥 |
 | `BDM_ENCRYPTION_KEY` | Token 加密密钥（Fernet，44 位 base64），可用 `uvx --from bdm-web python -m bdm_core.crypto` 生成 |
 | `BDM_DATA_DIR` | 数据目录（SQLite、日志、密钥），请挂载到持久卷并定期备份 |
+| `BDM_SETUP_TOKEN` | 若保留网页 `/setup` 初始化入口，生产环境必须提供该口令；若仅使用 `BDM_INIT_ADMIN_*` 初始化，可留空 |
+| `BDM_TRUSTED_PROXY_IPS` | 受信反向代理 IP，逗号分隔；仅这些来源的 `X-Forwarded-*` 会被采信 |
+| `BDM_ALLOWED_HOSTS` | 允许访问的 Host 白名单，建议显式列出公网域名与内网探测域名 |
 
 > 密钥留空时，服务会自动生成并 0600 持久化到数据目录；但多副本与迁移场景务必显式固定，避免重建实例后 Token 无法解密。
 
@@ -233,6 +242,9 @@ BDM_PUBLIC_BASE_URL=https://pan.example.com
 BDM_DATA_DIR=/data
 BDM_SECRET_KEY=<随机生成>
 BDM_ENCRYPTION_KEY=<Fernet 密钥>
+BDM_SETUP_TOKEN=<仅在需要网页初始化时设置>
+BDM_TRUSTED_PROXY_IPS=127.0.0.1,::1
+BDM_ALLOWED_HOSTS=pan.example.com
 BDM_BAIDU_APP_KEY=<百度 App Key>
 BDM_BAIDU_SECRET_KEY=<百度 Secret Key>
 BDM_INIT_ADMIN_USERNAME=admin
@@ -245,11 +257,32 @@ BDM_INIT_ADMIN_PASSWORD=<强密码>
 
 ### 反向代理
 
-服务依据 `X-Forwarded-Proto` 判定 HTTPS，反向代理必须透传 `X-Forwarded-Proto: https`（应用已开启 `proxy_headers`）。
+服务仅在请求来自 `BDM_TRUSTED_PROXY_IPS` 指定的受信代理时，才会采信 `X-Forwarded-Proto` / `X-Forwarded-For`。建议同时显式配置 `BDM_ALLOWED_HOSTS`，避免异常 `Host` 头进入应用。
+
+Nginx 示例：
+
+```nginx
+location / {
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_pass http://127.0.0.1:8000;
+}
+```
+
+对应环境变量示例：
+
+```dotenv
+BDM_TRUSTED_PROXY_IPS=127.0.0.1,::1
+BDM_ALLOWED_HOSTS=pan.example.com
+```
 
 ### 首次初始化管理员
 
-系统不内置默认账号。启动前设 `BDM_INIT_ADMIN_USERNAME` / `BDM_INIT_ADMIN_PASSWORD`（**仅在数据库中无管理员时生效，创建后应清空**），或首次访问 `/setup` 创建。
+系统不内置默认账号。
+
+- 推荐：启动前设 `BDM_INIT_ADMIN_USERNAME` / `BDM_INIT_ADMIN_PASSWORD`，服务首次启动时自动创建管理员，创建后清空。
+- 如需保留网页初始化：生产环境必须提供 `BDM_SETUP_TOKEN`，并以 `https://<your-domain>/setup?setup_token=<token>` 访问；初始化完成后建议清空 `BDM_SETUP_TOKEN`。
 
 ### 启动与验证
 
@@ -273,8 +306,9 @@ uvx --from bdm-web python -m bdm_web.backup restore --backup /data/backups/<file
 2. `BDM_PUBLIC_BASE_URL` 为公网 HTTPS 地址，且与百度开放平台应用后台配置的 `redirect_uri` 完全一致，否则授权回调会失败。
 3. 通过环境变量显式提供 `BDM_SECRET_KEY` 与 `BDM_ENCRYPTION_KEY`（留空时服务会自动生成并 0600 持久化到数据目录，但多副本与迁移场景务必保持稳定不变）。
 4. 反向代理透传 `X-Forwarded-Proto: https`；`BDM_DATA_DIR` 挂载到持久卷。
-5. 首次启动后用 `/setup` 创建管理员，随后清空 `BDM_INIT_ADMIN_*`。
-6. 部署后验证 `/healthz` 返回 200。
+5. 若通过网页初始化管理员，显式配置 `BDM_SETUP_TOKEN`，并将 `BDM_TRUSTED_PROXY_IPS`、`BDM_ALLOWED_HOSTS` 与实际反代配置保持一致。
+6. 首次启动后完成管理员初始化，并清空 `BDM_INIT_ADMIN_*` / `BDM_SETUP_TOKEN` 中不再需要的项。
+7. 部署后验证 `/healthz` 返回 200。
 
 **副本数约束**：百度 Token 续期由秒级后台任务触发，多副本同时调度是安全的——真正的一次性互斥由数据库刷新锁保证（同一时刻仅一个实例实际执行刷新）。因此多副本 / 多 worker 部署无需额外配置；若希望仅由一个实例承担调度，可在其余副本设置 `BDM_TOKEN_SCHEDULER_ENABLED=false`。
 

@@ -188,6 +188,18 @@ def test_cli_baidu_token_returns_access_token_only(settings: Settings) -> None:
         assert "no-store" in resp.headers["Cache-Control"]
 
 
+def test_device_page_with_one_time_key_is_not_cacheable(settings: Settings) -> None:
+    with _client(settings) as client:
+        csrf = _login(client)
+        resp = client.post(
+            "/devices/create",
+            data={"name": "页面设备", "csrf_token": csrf},
+        )
+        assert resp.status_code == 200
+        assert "请立即保存以下 API Key" in resp.text
+        assert "no-store" in resp.headers["Cache-Control"]
+
+
 # --------------------------------------------------------------------------
 # 设备撤销
 # --------------------------------------------------------------------------

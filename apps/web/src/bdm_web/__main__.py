@@ -24,7 +24,7 @@ def main() -> None:
         port=settings.port,
         log_level="debug" if settings.debug else "info",
         proxy_headers=True,
-        forwarded_allow_ips="*",
+        forwarded_allow_ips=settings.trusted_proxy_ips,
     )
 
 

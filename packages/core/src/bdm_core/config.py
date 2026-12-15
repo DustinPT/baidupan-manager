@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlparse
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -36,6 +37,7 @@ class Settings(BaseSettings):
     encryption_key: str = ""
     init_admin_username: str = ""
     init_admin_password: str = ""
+    setup_token: str = ""
 
     # ---------- 会话与限流 ----------
     session_max_age: int = 43200
@@ -44,6 +46,8 @@ class Settings(BaseSettings):
     login_window_seconds: int = 300
     apikey_max_attempts: int = 20
     apikey_window_seconds: int = 60
+    trusted_proxy_ips: str = "127.0.0.1,::1"
+    allowed_hosts: str = ""
 
     # ---------- 百度开放平台应用 ----------
     baidu_app_key: str = ""
@@ -94,6 +98,31 @@ class Settings(BaseSettings):
     def baidu_redirect_uri(self) -> str:
         """百度 OAuth 回调地址（公网 HTTPS）。"""
         return self.public_base_url.rstrip("/") + "/api/v1/admin/baidu-oauth/callback"
+
+    @property
+    def trusted_proxy_ip_set(self) -> frozenset[str]:
+        """返回受信代理 IP 集合，仅这些来源的转发头会被采信。"""
+        values = {
+            item.strip()
+            for item in self.trusted_proxy_ips.split(",")
+            if item.strip()
+        }
+        return frozenset(values)
+
+    @property
+    def allowed_host_list(self) -> list[str]:
+        """返回允许访问 Web 的 Host 白名单。"""
+        hosts = {
+            item.strip()
+            for item in self.allowed_hosts.split(",")
+            if item.strip()
+        }
+        parsed = urlparse(self.public_base_url)
+        if parsed.hostname:
+            hosts.add(parsed.hostname)
+        # 本地调试、反向代理回环探测与测试客户端共用的保底 Host。
+        hosts.update({"localhost", "127.0.0.1", "::1", "[::1]", "testserver"})
+        return sorted(hosts)
 
     def ensure_data_dir(self) -> Path:
         """确保数据目录存在并返回该目录。"""

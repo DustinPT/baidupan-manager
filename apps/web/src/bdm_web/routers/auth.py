@@ -8,10 +8,13 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
-from fastapi.responses import RedirectResponse
+from urllib.parse import urlencode
 
-from bdm_core.errors import BdmError
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from bdm_core.errors import ApiCode, BdmError
+from bdm_core.security import constant_time_compare
 from bdm_web.deps import (
     CurrentAdmin,
     CurrentSession,
@@ -21,13 +24,51 @@ from bdm_web.deps import (
 )
 from bdm_web.enums import ActorType, AuditEvent, AuditResult
 from bdm_web.middleware import client_ip
-from bdm_web.responses import ok
+from bdm_web.responses import NO_STORE_HEADERS, ok
 from bdm_web.schemas import ChangePasswordRequest, LoginRequest
 from bdm_web.services import admin_auth, audit
 from bdm_web.templating import render
 
 router = APIRouter(tags=["auth-pages"])
 api = APIRouter(prefix="/api/v1/admin", tags=["admin-auth"])
+
+SETUP_TOKEN_FIELD = "setup_token"
+SETUP_TOKEN_HEADER = "X-Setup-Token"
+
+
+def _setup_denied(message: str) -> HTMLResponse:
+    """返回生产环境初始化入口受限提示。"""
+    return HTMLResponse(message, status_code=403, headers=dict(NO_STORE_HEADERS))
+
+
+def _extract_setup_token(request: Request, *, form_data: object | None = None) -> str:
+    """从请求头、表单或查询参数中提取初始化令牌。"""
+    header_token = request.headers.get(SETUP_TOKEN_HEADER, "").strip()
+    if header_token:
+        return header_token
+    if form_data is not None:
+        value = form_data.get(SETUP_TOKEN_FIELD)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return request.query_params.get(SETUP_TOKEN_FIELD, "").strip()
+
+
+def _setup_token_for_request(request: Request, *, form_data: object | None = None) -> str:
+    """校验当前请求是否具备初始化入口访问权限。"""
+    settings = request.app.state.settings
+    provided = _extract_setup_token(request, form_data=form_data)
+    if not settings.is_production:
+        return provided
+
+    expected = settings.setup_token.strip()
+    if not expected:
+        raise BdmError(
+            ApiCode.FORBIDDEN,
+            "生产环境已禁用匿名初始化，请先配置 BDM_SETUP_TOKEN 或使用环境变量初始化管理员账户",
+        )
+    if not provided or not constant_time_compare(expected, provided):
+        raise BdmError(ApiCode.FORBIDDEN, "初始化令牌无效或缺失")
+    return provided
 
 
 # --------------------------------------------------------------------------
@@ -38,7 +79,11 @@ def setup_page(request: Request, db: DbSession) -> object:
     """首次初始化页面；若已存在管理员则跳转登录。"""
     if admin_auth.has_admin(db):
         return RedirectResponse("/login", status_code=303)
-    return render(request, "setup.html", {"error": None})
+    try:
+        setup_token = _setup_token_for_request(request)
+    except BdmError as exc:
+        return _setup_denied(exc.message)
+    return render(request, "setup.html", {"error": None, "setup_token": setup_token})
 
 
 @router.post("/setup", include_in_schema=False)
@@ -48,16 +93,24 @@ async def setup_submit(request: Request, db: DbSession, sessions: SessionsDep) -
         return RedirectResponse("/login", status_code=303)
 
     form = await request.form()
+    try:
+        setup_token = _setup_token_for_request(request, form_data=form)
+    except BdmError as exc:
+        return _setup_denied(exc.message)
     username = str(form.get("username", "")).strip()
     password = str(form.get("password", ""))
     confirm = str(form.get("confirm_password", ""))
     if password != confirm:
-        return render(request, "setup.html", {"error": "两次输入的密码不一致"})
+        return render(
+            request,
+            "setup.html",
+            {"error": "两次输入的密码不一致", "setup_token": setup_token},
+        )
 
     try:
         admin = admin_auth.create_admin(db, username, password)
     except BdmError as exc:
-        return render(request, "setup.html", {"error": exc.message})
+        return render(request, "setup.html", {"error": exc.message, "setup_token": setup_token})
 
     audit.record(
         db,
@@ -83,7 +136,11 @@ async def setup_submit(request: Request, db: DbSession, sessions: SessionsDep) -
 def login_page(request: Request, db: DbSession) -> object:
     """登录页面；若尚未初始化管理员则跳转初始化。"""
     if not admin_auth.has_admin(db):
-        return RedirectResponse("/setup", status_code=303)
+        setup_token = _extract_setup_token(request)
+        target = "/setup"
+        if setup_token:
+            target = f"/setup?{urlencode({SETUP_TOKEN_FIELD: setup_token})}"
+        return RedirectResponse(target, status_code=303)
     return render(request, "login.html", {"error": None, "username": ""})
 
 

@@ -108,6 +108,62 @@ def test_setup_page_available_without_admin(tmp_path) -> None:
         assert "初始化管理员" in resp.text
 
 
+def test_production_setup_requires_bootstrap_token(tmp_path) -> None:
+    from bdm_core.crypto import generate_key
+
+    settings = Settings(
+        env="production",
+        data_dir=tmp_path / "data-prod-setup",
+        secret_key="prod-secret-key",
+        encryption_key=generate_key(),
+        public_base_url="https://testserver",
+        baidu_app_key="test-app-key",
+        baidu_secret_key="test-secret-key",
+        token_scheduler_enabled=False,
+        setup_token="setup-secret-token",
+    )
+    with TestClient(create_app(settings), base_url="https://testserver") as client:
+        denied = client.get("/setup")
+        assert denied.status_code == 403
+
+        allowed = client.get(
+            "/setup",
+            params={"setup_token": "setup-secret-token"},
+        )
+        assert allowed.status_code == 200
+        assert 'name="setup_token"' in allowed.text
+
+
+def test_production_setup_can_create_admin_with_bootstrap_token(tmp_path) -> None:
+    from bdm_core.crypto import generate_key
+
+    settings = Settings(
+        env="production",
+        data_dir=tmp_path / "data-prod-setup-submit",
+        secret_key="prod-secret-key-2",
+        encryption_key=generate_key(),
+        public_base_url="https://testserver",
+        baidu_app_key="test-app-key",
+        baidu_secret_key="test-secret-key",
+        token_scheduler_enabled=False,
+        setup_token="setup-secret-token",
+    )
+    with TestClient(create_app(settings), base_url="https://testserver") as client:
+        resp = client.post(
+            "/setup",
+            data={
+                "username": "admin",
+                "password": "admin-password-123",
+                "confirm_password": "admin-password-123",
+                "setup_token": "setup-secret-token",
+            },
+            follow_redirects=False,
+        )
+        assert resp.status_code == 303
+        assert resp.headers["location"] == "/"
+        assert "bdm_session" in resp.cookies
+
+
 def test_logs_page_filters_by_time_type_and_result(settings: Settings) -> None:
     """任务 9.2：系统日志页面支持按时间、类型与状态筛选（需求 13.4）。"""
     from bdm_core.timeutil import utcnow
@@ -146,7 +202,11 @@ def test_logs_page_filters_by_time_type_and_result(settings: Settings) -> None:
 def test_production_enforces_https(settings: Settings) -> None:
     """需求 11.1 / 14.7：生产环境强制 HTTPS 并启用 HSTS。"""
     prod = settings.model_copy(
-        update={"env": "production", "public_base_url": "https://testserver"}
+        update={
+            "env": "production",
+            "public_base_url": "https://testserver",
+            "trusted_proxy_ips": "",
+        }
     )
     with TestClient(create_app(prod), base_url="http://testserver") as client:
         # 明文请求被拒绝并重定向到 HTTPS，保留查询串
@@ -154,7 +214,9 @@ def test_production_enforces_https(settings: Settings) -> None:
         assert resp.status_code == 308
         assert resp.headers["location"] == "https://testserver/login?next=/"
 
-        # 经反向代理已标记为 HTTPS 的请求正常放行，并带上 HSTS
+    trusted = prod.model_copy(update={"trusted_proxy_ips": "127.0.0.1,testclient"})
+    with TestClient(create_app(trusted), base_url="http://testserver") as client:
+        # 经受信反向代理标记为 HTTPS 的请求正常放行，并带上 HSTS
         resp = client.get("/login", headers={"X-Forwarded-Proto": "https"})
         assert resp.status_code == 200
         assert resp.headers["Strict-Transport-Security"].startswith("max-age=")
@@ -162,6 +224,32 @@ def test_production_enforces_https(settings: Settings) -> None:
         # 健康检查豁免跳转，保证容器存活探测可用
         resp = client.get("/healthz", follow_redirects=False)
         assert resp.status_code == 200
+
+
+def test_login_rate_limit_ignores_spoofed_forwarded_for_by_default(settings: Settings) -> None:
+    strict = settings.model_copy(update={"login_max_attempts": 1, "trusted_proxy_ips": ""})
+    with _client(strict) as client:
+        first = client.post(
+            "/login",
+            data={"username": "admin", "password": "wrong-password"},
+            headers={"X-Forwarded-For": "1.1.1.1"},
+        )
+        assert first.status_code == 200
+        assert "用户名或密码错误" in first.text
+
+        second = client.post(
+            "/login",
+            data={"username": "admin", "password": "wrong-password"},
+            headers={"X-Forwarded-For": "2.2.2.2"},
+        )
+        assert second.status_code == 200
+        assert "登录尝试过于频繁" in second.text
+
+
+def test_trusted_host_blocks_unexpected_host(settings: Settings) -> None:
+    with _client(settings) as client:
+        resp = client.get("/healthz", headers={"Host": "evil.example"})
+        assert resp.status_code == 400
 
 
 def test_production_fails_fast_on_missing_config(settings: Settings) -> None:
@@ -198,8 +286,7 @@ def test_account_page_shows_bind_button_when_unbound(settings: Settings) -> None
         assert resp.status_code == 200
         assert "绑定百度账号" in resp.text
         assert "/baidu/oauth/start" in resp.text
+        assert "no-store" in resp.headers["Cache-Control"]
         # 未绑定时不展示仅对已绑定账号有意义的操作
         assert "解除本地绑定" not in resp.text
         assert "主动轮换 Token" not in resp.text
-
-

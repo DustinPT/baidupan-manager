@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from typing import Any
 
 from starlette.datastructures import MutableHeaders
@@ -33,6 +34,41 @@ _SECURITY_HEADERS: dict[str, str] = {
         "script-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'"
     ),
 }
+
+
+def _normalize_ip(value: str) -> str:
+    """归一化 IP/Host 片段，便于比较受信代理来源。"""
+    return value.strip().strip("[]")
+
+
+def _trusted_proxy_values(values: Iterable[str]) -> frozenset[str]:
+    """将受信代理配置归一化为集合。"""
+    return frozenset(_normalize_ip(value) for value in values if value.strip())
+
+
+def _client_host(scope: Scope) -> str:
+    """读取当前直连对端地址。"""
+    client: Any = scope.get("client")
+    if not client:
+        return ""
+    return _normalize_ip(str(client[0]))
+
+
+def _from_trusted_proxy(scope: Scope, trusted_proxy_ips: frozenset[str]) -> bool:
+    """判断当前请求是否来自受信代理。"""
+    if not trusted_proxy_ips:
+        return False
+    if "*" in trusted_proxy_ips:
+        return True
+    return _client_host(scope) in trusted_proxy_ips
+
+
+def _forwarded_value(scope: Scope, header_name: bytes, trusted_proxy_ips: frozenset[str]) -> str:
+    """仅在请求来自受信代理时读取转发头。"""
+    if not _from_trusted_proxy(scope, trusted_proxy_ips):
+        return ""
+    headers = {k.lower(): v for k, v in scope.get("headers", [])}
+    return headers.get(header_name, b"").decode("latin-1")
 
 
 class RequestIDMiddleware:
@@ -97,8 +133,9 @@ class HttpsEnforcementMiddleware:
     对应的 HTTPS 地址，保证全站 HTTPS（需求 11.1、14.7）。
     """
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, trusted_proxy_ips: Iterable[str] = ()) -> None:
         self.app = app
+        self.trusted_proxy_ips = _trusted_proxy_values(trusted_proxy_ips)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -106,7 +143,7 @@ class HttpsEnforcementMiddleware:
             return
 
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
-        forwarded = headers.get(b"x-forwarded-proto", b"").decode("latin-1")
+        forwarded = _forwarded_value(scope, b"x-forwarded-proto", self.trusted_proxy_ips)
         scheme = forwarded.split(",")[0].strip().lower() or str(scope.get("scheme", ""))
         path = str(scope.get("path", "/"))
 
@@ -126,11 +163,13 @@ class HttpsEnforcementMiddleware:
 
 def client_ip(scope: Scope) -> str:
     """从 ASGI scope 提取客户端 IP，兼容反向代理场景。"""
-    headers = {k.lower(): v for k, v in scope.get("headers", [])}
-    forwarded = headers.get(b"x-forwarded-for")
+    app = scope.get("app")
+    trusted_proxy_ips = frozenset()
+    settings = getattr(getattr(app, "state", None), "settings", None)
+    if settings is not None:
+        trusted_proxy_ips = settings.trusted_proxy_ip_set
+
+    forwarded = _forwarded_value(scope, b"x-forwarded-for", trusted_proxy_ips)
     if forwarded:
-        return forwarded.decode("latin-1").split(",")[0].strip()
-    client: Any = scope.get("client")
-    if client:
-        return str(client[0])
-    return ""
+        return _normalize_ip(forwarded.split(",")[0])
+    return _client_host(scope)

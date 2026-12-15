@@ -30,6 +30,7 @@ def bootstrap(settings: Settings) -> None:
             logger.info("已根据环境变量创建初始管理员：%s", created.username)
         elif not admin_auth.has_admin(session):
             logger.warning(
-                "尚未创建管理员账户，请访问 /setup 完成初始化，"
-                "或配置 BDM_INIT_ADMIN_USERNAME / BDM_INIT_ADMIN_PASSWORD"
+                "尚未创建管理员账户，请访问 /setup 完成初始化；生产环境需额外提供 "
+                "BDM_SETUP_TOKEN，或直接配置 BDM_INIT_ADMIN_USERNAME / "
+                "BDM_INIT_ADMIN_PASSWORD"
             )
