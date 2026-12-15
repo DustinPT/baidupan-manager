@@ -29,7 +29,12 @@ runner = CliRunner()
 # --------------------------------------------------------------------------
 def _file_store(config_dir: Path) -> CredentialStore:
     """构造使用受限文件后端的凭证存储。"""
-    return CredentialStore(prefer_keyring=False, config_dir=config_dir)
+    return CredentialStore(config_dir=config_dir)
+
+
+def _credentials_file(config_dir: Path) -> Path:
+    """返回测试用凭证文件路径。"""
+    return config_dir / "credentials.json"
 
 
 def test_store_roundtrip_and_active_server(tmp_path: Path) -> None:
@@ -53,7 +58,9 @@ def test_store_roundtrip_and_active_server(tmp_path: Path) -> None:
     # 覆盖同一服务不重复登记
     store.save(Credentials(server="https://a.example", api_key="bdmk_1b"))
     assert store.list_servers() == ["https://a.example", "https://b.example"]
-    assert store.load("https://a.example").api_key == "bdmk_1b"
+    loaded_a = store.load("https://a.example")
+    assert loaded_a is not None
+    assert loaded_a.api_key == "bdmk_1b"
 
 
 def test_store_clear_removes_credentials(tmp_path: Path) -> None:
@@ -67,6 +74,62 @@ def test_store_clear_removes_credentials(tmp_path: Path) -> None:
     assert store.clear("https://a.example") is False
 
 
+def test_store_list_servers_reads_from_credentials_file_when_state_missing(tmp_path: Path) -> None:
+    store = _file_store(tmp_path / "cfg")
+    store._write_json_secure(
+        _credentials_file(store.config_dir),
+        {
+            "https://b.example": "opaque-b",
+            "https://a.example": "opaque-a",
+        },
+    )
+
+    assert store.list_servers() == ["https://a.example", "https://b.example"]
+
+
+def test_store_encrypts_sensitive_values_at_rest(tmp_path: Path) -> None:
+    config_dir = tmp_path / "cfg"
+    store = _file_store(config_dir)
+    store.save(
+        Credentials(
+            server="https://a.example",
+            api_key="bdmk_secret",
+            access_token="tok-secret",
+            baidu_name="用户",
+        )
+    )
+
+    raw = _credentials_file(config_dir).read_text(encoding="utf-8")
+    assert "bdmk_secret" not in raw
+    assert "tok-secret" not in raw
+    assert "用户" not in raw
+
+    loaded = store.load("https://a.example")
+    assert loaded is not None
+    assert loaded.api_key == "bdmk_secret"
+    assert loaded.access_token == "tok-secret"
+
+
+def test_store_load_migrates_legacy_plaintext_value(tmp_path: Path) -> None:
+    config_dir = tmp_path / "cfg"
+    store = _file_store(config_dir)
+    legacy = Credentials(
+        server="https://a.example",
+        api_key="bdmk_plain",
+        access_token="tok-plain",
+    ).to_json()
+    store._write_json_secure(_credentials_file(config_dir), {"https://a.example": legacy})
+    store._write_state({"active": "https://a.example", "servers": ["https://a.example"]})
+
+    loaded = store.load()
+    assert loaded is not None
+    assert loaded.api_key == "bdmk_plain"
+
+    migrated = _credentials_file(config_dir).read_text(encoding="utf-8")
+    assert "bdmk_plain" not in migrated
+    assert "tok-plain" not in migrated
+
+
 @pytest.mark.skipif(os.name != "posix", reason="文件权限断言仅在 POSIX 平台有效")
 def test_store_file_permissions_are_restricted(tmp_path: Path) -> None:
     config_dir = tmp_path / "cfg"
@@ -76,6 +139,7 @@ def test_store_file_permissions_are_restricted(tmp_path: Path) -> None:
     assert stat.S_IMODE(config_dir.stat().st_mode) == 0o700
     assert stat.S_IMODE((config_dir / "credentials.json").stat().st_mode) == 0o600
     assert stat.S_IMODE((config_dir / "state.json").stat().st_mode) == 0o600
+    assert stat.S_IMODE((config_dir / "encryption_key").stat().st_mode) == 0o600
 
 
 # --------------------------------------------------------------------------
@@ -195,10 +259,9 @@ def test_api_key_sent_in_header_not_url() -> None:
 # --------------------------------------------------------------------------
 @pytest.fixture()
 def cli_config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """将 CLI 配置目录与密钥后端隔离到临时目录。"""
+    """将 CLI 配置目录隔离到临时目录。"""
     config_dir = tmp_path / "cli-cfg"
     monkeypatch.setenv("BDM_CLI_CONFIG_DIR", str(config_dir))
-    monkeypatch.setenv("BDM_CLI_KEYRING", "0")
     monkeypatch.delenv("BDM_SERVER", raising=False)
     monkeypatch.delenv("BDM_API_KEY", raising=False)
     return config_dir
@@ -388,7 +451,6 @@ def test_cli_login_reports_backend_and_warns(
     assert json.loads(result.stdout)["data"]["backend"] == "file"
     # 安全提示写入标准错误，不污染 --json 的标准输出
     assert "Shell 历史" in result.stderr
-    assert "系统密钥设施不可用" in result.stderr
 
 
 def test_cli_auth_status_reports_backend(

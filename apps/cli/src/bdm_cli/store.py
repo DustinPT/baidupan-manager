@@ -1,21 +1,21 @@
 """CLI 本地凭证存储（需求 4.4、11.3）。
 
-优先使用操作系统密钥管理设施保存 API Key 与百度 Access Token：
+所有平台统一使用受限权限的本地文件保存 API Key 与百度 Access Token：
 
-- macOS：Keychain
-- Windows：Credential Manager
-- Linux 桌面：Secret Service
+- 配置目录权限固定为 ``0700``
+- 加密密钥文件权限固定为 ``0600``
+- 凭证文件与状态文件权限固定为 ``0600``
+- 保存位置位于系统用户配置目录，绝不落在项目目录或版本控制目录中
 
-当系统密钥设施不可用时（例如无图形界面的服务器），退化为受限权限的本地文件：
-文件权限限制为当前用户可读写，且保存位置为系统用户配置目录，绝不落在项目目录或
-版本控制目录中。
-
-凭证按 Web 服务地址区分，本地另有非敏感的 ``state.json`` 记录当前活动服务与
-已知服务列表。Access Token 采用安全覆盖方式更新，并支持本地清除。
+敏感凭证内容使用 Fernet 加密后写入 ``credentials.json``；加密密钥独立保存在
+同一配置目录下的 ``encryption_key`` 文件中。凭证按 Web 服务地址区分，本地另有
+非敏感的 ``state.json`` 记录当前活动服务与已知服务列表。Access Token 采用安全
+覆盖方式更新，并支持本地清除。
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from dataclasses import asdict, dataclass, field
@@ -25,24 +25,14 @@ from typing import Any
 from platformdirs import user_config_dir
 
 from bdm_cli.errors import CliError
-from bdm_core.errors import ExitCode
+from bdm_core.crypto import CredentialCipher, generate_key
 
-SERVICE_NAME = "bdm-cli"
-LEGACY_SERVICE_NAMES = ("bdm",)
 _CREDENTIALS_FILE = "credentials.json"
 _STATE_FILE = "state.json"
+_KEY_FILE = "encryption_key"
 
-# 自动化/CI 场景下的覆盖开关（需求 4.4「支持非交互式自动化环境」）
+# 自动化/CI 场景下允许通过环境变量覆盖配置目录（需求 4.4「支持非交互式自动化环境」）
 CONFIG_DIR_ENV = "BDM_CLI_CONFIG_DIR"
-KEYRING_ENV = "BDM_CLI_KEYRING"
-
-
-def _env_prefer_keyring(default: bool) -> bool:
-    """读取环境变量开关，判断是否启用系统密钥设施。"""
-    raw = os.environ.get(KEYRING_ENV)
-    if raw is None:
-        return default
-    return raw.strip().lower() not in {"0", "false", "no", "off"}
 
 
 def _env_config_dir() -> Path | None:
@@ -92,41 +82,28 @@ class Credentials:
         )
 
 
-def _keyring_available() -> bool:
-    """判断当前环境是否存在可用的系统密钥管理设施。"""
-    try:
-        import keyring
-        from keyring.backends import fail
-
-        backend = keyring.get_keyring()
-        return not isinstance(backend, fail.Keyring)
-    except Exception:  # noqa: BLE001 - 无可用后端时一律退化
-        return False
-
-
 class CredentialStore:
     """本地凭证存储。
 
-    :param prefer_keyring: 是否优先使用系统密钥设施。
     :param config_dir: 自定义配置目录，主要用于测试。
     """
 
     def __init__(
         self,
         *,
-        prefer_keyring: bool = True,
         config_dir: Path | str | None = None,
     ) -> None:
         resolved = Path(config_dir) if config_dir is not None else _env_config_dir()
         self._dir: Path = resolved if resolved is not None else Path(user_config_dir("bdm"))
-        self._use_keyring = prefer_keyring and _env_prefer_keyring(True) and _keyring_available()
         self._credentials_file = self._dir / _CREDENTIALS_FILE
         self._state_file = self._dir / _STATE_FILE
+        self._key_file = self._dir / _KEY_FILE
+        self._cipher: CredentialCipher | None = None
 
     @property
     def backend(self) -> str:
         """当前使用的存储后端名称。"""
-        return "keyring" if self._use_keyring else "file"
+        return "file"
 
     @property
     def config_dir(self) -> Path:
@@ -154,9 +131,7 @@ class CredentialStore:
         servers = [str(s) for s in state.get("servers") or []]
         if servers:
             return servers
-        if not self._use_keyring:
-            return sorted(self._read_file_map().keys())
-        return []
+        return sorted(self._read_file_map().keys())
 
     # ---------- 写入 ----------
     def save(self, credentials: Credentials) -> None:
@@ -180,72 +155,37 @@ class CredentialStore:
         self._write_state({"active": active, "servers": servers})
         return removed
 
-    # ---------- 密钥设施 ----------
     def _read_secret(self, server: str) -> str | None:
-        if self._use_keyring:
-            return self._keyring_get(server)
-        return self._read_file_map().get(server)
+        raw = self._read_file_map().get(server)
+        if not raw:
+            return None
+        if self._looks_like_legacy_plaintext(raw):
+            try:
+                # 兼容早期明文文件格式，并在读取时自动迁移为密文。
+                Credentials.from_json(raw)
+                self._write_secret(server, raw)
+                return raw
+            except Exception as exc:  # noqa: BLE001 - 本地文件损坏时统一报错
+                raise CliError("本地凭证文件损坏，请重新执行 bdm-cli login") from exc
+        try:
+            return self._get_cipher().decrypt(raw)
+        except Exception as exc:  # noqa: BLE001 - 统一转换为面向用户的本地错误
+            raise CliError("本地凭证解密失败，请重新执行 bdm-cli login") from exc
 
     def _write_secret(self, server: str, value: str) -> None:
-        if self._use_keyring:
-            self._keyring_set(server, value)
-            return
         mapping = self._read_file_map()
-        mapping[server] = value
+        try:
+            mapping[server] = self._get_cipher().encrypt(value)
+        except Exception as exc:  # noqa: BLE001 - 统一转换为面向用户的本地错误
+            raise CliError("无法写入本地加密凭证，请检查配置目录权限") from exc
         self._write_json_secure(self._credentials_file, mapping)
 
     def _delete_secret(self, server: str) -> bool:
-        if self._use_keyring:
-            return self._keyring_delete(server)
         mapping = self._read_file_map()
         if server not in mapping:
             return False
         del mapping[server]
         self._write_json_secure(self._credentials_file, mapping)
-        return True
-
-    def _keyring_get(self, server: str) -> str | None:
-        import keyring
-
-        try:
-            value = keyring.get_password(SERVICE_NAME, server)
-            if value:
-                return value
-            for legacy_name in LEGACY_SERVICE_NAMES:
-                value = keyring.get_password(legacy_name, server)
-                if value:
-                    return value
-            return None
-        except Exception as exc:  # noqa: BLE001
-            raise CliError(
-                "无法读取系统凭证存储，请检查系统密钥管理设施",
-                exit_code=ExitCode.GENERAL,
-            ) from exc
-
-    def _keyring_set(self, server: str, value: str) -> None:
-        import keyring
-
-        try:
-            keyring.set_password(SERVICE_NAME, server, value)
-        except Exception as exc:  # noqa: BLE001
-            raise CliError(
-                "无法写入系统凭证存储，请检查系统密钥管理设施",
-                exit_code=ExitCode.GENERAL,
-            ) from exc
-
-    def _keyring_delete(self, server: str) -> bool:
-        import keyring
-        from keyring.errors import PasswordDeleteError
-
-        try:
-            keyring.delete_password(SERVICE_NAME, server)
-        except PasswordDeleteError:
-            return False
-        except Exception as exc:  # noqa: BLE001
-            raise CliError(
-                "无法清除系统凭证存储中的记录",
-                exit_code=ExitCode.GENERAL,
-            ) from exc
         return True
 
     # ---------- 文件后端 ----------
@@ -272,12 +212,53 @@ class CredentialStore:
     def _write_state(self, state: dict[str, Any]) -> None:
         self._write_json_secure(self._state_file, state)
 
+    def _get_cipher(self) -> CredentialCipher:
+        """懒加载本地凭证加解密器。"""
+        if self._cipher is None:
+            try:
+                self._cipher = CredentialCipher(self._load_or_create_key())
+            except Exception as exc:  # noqa: BLE001 - 密钥损坏或格式错误时统一提示
+                raise CliError(
+                    "本地凭证加密密钥不可用，请删除配置目录中的 encryption_key 后重新登录"
+                ) from exc
+        return self._cipher
+
+    def _load_or_create_key(self) -> str:
+        """读取本地凭证加密密钥，不存在则生成一份新密钥。"""
+        if self._key_file.exists():
+            value = self._key_file.read_text(encoding="utf-8").strip()
+            if value:
+                return value
+        value = generate_key()
+        self._write_text_secure(self._key_file, value)
+        return value
+
+    def _write_text_secure(self, path: Path, value: str) -> None:
+        """以受限权限写入纯文本文件。"""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(OSError):  # pragma: no cover - 非 POSIX 环境
+            os.chmod(path.parent, 0o700)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(value, encoding="utf-8")
+        with contextlib.suppress(OSError):  # pragma: no cover - 非 POSIX 环境
+            os.chmod(tmp, 0o600)
+        tmp.replace(path)
+        with contextlib.suppress(OSError):  # pragma: no cover - 非 POSIX 环境
+            os.chmod(path, 0o600)
+
+    def _looks_like_legacy_plaintext(self, value: str) -> bool:
+        """判断文件项是否仍是旧版明文 JSON。"""
+        return value.lstrip().startswith("{")
+
     def _write_json_secure(self, path: Path, payload: object) -> None:
         """以仅当前用户可读写的方式写入 JSON 文件。"""
         path.parent.mkdir(parents=True, exist_ok=True)
-        os.chmod(path.parent, 0o700)
+        with contextlib.suppress(OSError):  # pragma: no cover - 非 POSIX 环境
+            os.chmod(path.parent, 0o700)
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        os.chmod(tmp, 0o600)
+        with contextlib.suppress(OSError):  # pragma: no cover - 非 POSIX 环境
+            os.chmod(tmp, 0o600)
         tmp.replace(path)
-        os.chmod(path, 0o600)
+        with contextlib.suppress(OSError):  # pragma: no cover - 非 POSIX 环境
+            os.chmod(path, 0o600)

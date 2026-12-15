@@ -315,7 +315,7 @@ uvx --from bdm-web python -m bdm_web.backup restore --backup /data/backups/<file
 ## 安全说明
 
 - 百度 Token 以 Fernet 加密后存入数据库；`BDM_BAIDU_SECRET_KEY` 仅服务端持有，不下发 CLI。
-- CLI 本地凭证优先写入系统密钥设施（macOS Keychain / Windows Credential Manager / Linux Secret Service），不可用时退化到仅当前用户可读写的文件。
+- CLI 本地凭证统一保存到用户配置目录下的受限文件；目录权限为 `0700`，加密密钥与凭证文件权限为 `0600`，其中敏感凭证内容以 Fernet 加密后落盘。
 - 所有涉及 `access_token` 的请求日志均经脱敏处理。
 - Web 管理页面启用会话、CSRF、CSP 与失败限流；关键操作写入审计日志。
 

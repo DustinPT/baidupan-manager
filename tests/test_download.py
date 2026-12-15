@@ -355,10 +355,9 @@ class _FakeClient:
 
 @pytest.fixture()
 def cli_config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """隔离 CLI 配置目录与密钥后端。"""
+    """隔离 CLI 配置目录。"""
     config_dir = tmp_path / "cli-cfg"
     monkeypatch.setenv("BDM_CLI_CONFIG_DIR", str(config_dir))
-    monkeypatch.setenv("BDM_CLI_KEYRING", "0")
     monkeypatch.delenv("BDM_SERVER", raising=False)
     return config_dir
 

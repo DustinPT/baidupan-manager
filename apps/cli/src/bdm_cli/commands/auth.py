@@ -62,14 +62,6 @@ def _resolve_api_key(api_key: str) -> str:
     return resolved
 
 
-def _warn_insecure_backend(context: CliContext) -> None:
-    """系统密钥设施不可用时给出安全提示（需求 11.3）。"""
-    if context.store.backend != "keyring":
-        context.renderer.warn(
-            "系统密钥设施不可用，凭证已保存到仅当前用户可读写的本地文件"
-        )
-
-
 def login(
     ctx: typer.Context,
     server: str = typer.Option("", "--server", "-s", help="Web 服务地址（也可用 BDM_SERVER）"),
@@ -110,7 +102,6 @@ def login(
             )
 
         context.store.save(credentials)
-        _warn_insecure_backend(context)
 
         # 若账号已授权，则顺手拉取一次百度 Access Token
         if account.get("authorized"):
@@ -133,7 +124,7 @@ def _login_payload(credentials: Credentials, *, authorized: bool, backend: str) 
     """构造登录成功后的 JSON 数据。"""
     return {
         "server": credentials.server,
-        # 实际使用的本地凭证存储后端：系统密钥设施（keyring）或受限本地文件（file）
+        # 统一使用受限本地文件后端，便于跨平台和 SSH/无头环境保持一致行为。
         "backend": backend,
         "device": {
             "device_uid": credentials.device_uid,
