@@ -13,8 +13,8 @@ from typing import Any
 import httpx
 
 from bdm_cli.errors import CliError
+from bdm_cli.version import __version__
 from bdm_core.errors import ApiCode, BdmError, ExitCode
-from bdm_core.version import __version__
 
 # 请求头
 API_KEY_HEADER = "X-API-Key"

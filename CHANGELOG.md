@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-15
+
+### 修复
+
+- 修复 `uv tool install bdm-cli==0.1.3` 后 `bdm-cli version` 仍可能显示 `0.1.2` 的问题：CLI 版本展示与客户端上报改为读取 CLI 自身版本，不再依赖 `bdm-core` 的版本常量。
+- 将 `bdm-cli`、`bdm-web`、`bdm-baidu` 对内部工作区包的依赖改为同版本精确约束，确保工具升级时同步更新 `bdm-core` / `bdm-baidu`。
+
 ## [0.1.3] - 2026-12-15
 
 ### 变更

@@ -18,8 +18,8 @@ from bdm_cli.errors import CliError
 from bdm_cli.main import app as cli_app
 from bdm_cli.store import Credentials, CredentialStore
 from bdm_cli.token import TokenManager, token_needs_refresh
+from bdm_cli.version import __version__
 from bdm_core.errors import ExitCode
-from bdm_core.version import __version__
 
 runner = CliRunner()
 

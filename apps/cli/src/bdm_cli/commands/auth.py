@@ -21,8 +21,8 @@ from bdm_cli.context import CliContext
 from bdm_cli.errors import CliError, guard
 from bdm_cli.store import Credentials
 from bdm_cli.token import TokenManager, token_needs_refresh
+from bdm_cli.version import __version__
 from bdm_core.errors import ExitCode
-from bdm_core.version import __version__
 
 auth_app = typer.Typer(help="认证与凭证管理", no_args_is_help=True)
 

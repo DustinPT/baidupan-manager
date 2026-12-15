@@ -31,8 +31,8 @@ from bdm_cli.commands.upload import upload
 from bdm_cli.context import CliContext
 from bdm_cli.output import Renderer
 from bdm_cli.store import CredentialStore
+from bdm_cli.version import __version__
 from bdm_core.logging import configure_logging
-from bdm_core.version import __version__
 
 app = typer.Typer(
     name="bdm-cli",
