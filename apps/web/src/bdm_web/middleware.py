@@ -164,7 +164,7 @@ class HttpsEnforcementMiddleware:
 def client_ip(scope: Scope) -> str:
     """从 ASGI scope 提取客户端 IP，兼容反向代理场景。"""
     app = scope.get("app")
-    trusted_proxy_ips = frozenset()
+    trusted_proxy_ips: frozenset[str] = frozenset()
     settings = getattr(getattr(app, "state", None), "settings", None)
     if settings is not None:
         trusted_proxy_ips = settings.trusted_proxy_ip_set

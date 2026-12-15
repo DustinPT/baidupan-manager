@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-15
+
 ### 移除
 
 - 移除 CLI 独立可执行文件构建：删除 `scripts/build_cli.py`、PyInstaller 依赖及 CI 多平台构建任务，CLI 统一通过 PyPI 以 `uvx bdm-cli` 运行。

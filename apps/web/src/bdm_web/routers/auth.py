@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
@@ -41,7 +43,7 @@ def _setup_denied(message: str) -> HTMLResponse:
     return HTMLResponse(message, status_code=403, headers=dict(NO_STORE_HEADERS))
 
 
-def _extract_setup_token(request: Request, *, form_data: object | None = None) -> str:
+def _extract_setup_token(request: Request, *, form_data: Mapping[str, Any] | None = None) -> str:
     """从请求头、表单或查询参数中提取初始化令牌。"""
     header_token = request.headers.get(SETUP_TOKEN_HEADER, "").strip()
     if header_token:
@@ -53,7 +55,9 @@ def _extract_setup_token(request: Request, *, form_data: object | None = None) -
     return request.query_params.get(SETUP_TOKEN_FIELD, "").strip()
 
 
-def _setup_token_for_request(request: Request, *, form_data: object | None = None) -> str:
+def _setup_token_for_request(
+    request: Request, *, form_data: Mapping[str, Any] | None = None
+) -> str:
     """校验当前请求是否具备初始化入口访问权限。"""
     settings = request.app.state.settings
     provided = _extract_setup_token(request, form_data=form_data)
