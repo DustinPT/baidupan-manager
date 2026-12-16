@@ -195,7 +195,6 @@ dependencies = [
     { name = "platformdirs" },
     { name = "python-multipart" },
     { name = "rich" },
-    { name = "sqlalchemy" },
     { name = "typer" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -209,7 +208,6 @@ requires-dist = [
     { name = "platformdirs", specifier = ">=4.3.0" },
     { name = "python-multipart", specifier = ">=0.0.12" },
     { name = "rich", specifier = ">=13.9.0" },
-    { name = "sqlalchemy", specifier = ">=2.0.36" },
     { name = "typer", specifier = ">=0.15.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32.0" },
 ]

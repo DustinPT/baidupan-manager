@@ -12,7 +12,6 @@ dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
     "python-multipart>=0.0.12",
-    "sqlalchemy>=2.0.36",
     "bdm-core==0.2.0",
     "bdm-baidu==0.2.0",
 ]
