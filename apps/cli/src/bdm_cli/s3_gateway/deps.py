@@ -104,7 +104,7 @@ class GatewayState:
 def get_state(request: Request) -> GatewayState:
     """FastAPI 依赖：读取挂在应用上的网关状态。"""
     state: Any = request.app.state.gateway
-    return state  # type: ignore[no-any-return]
+    return state
 
 
 async def read_body_into(request: Request, buffer: AdaptiveBuffer) -> tuple[str, str]:

@@ -155,4 +155,4 @@ class Settings(BaseSettings):
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     """获取全局唯一的配置实例。"""
-    return Settings()
+    return Settings()  # type: ignore[call-arg]

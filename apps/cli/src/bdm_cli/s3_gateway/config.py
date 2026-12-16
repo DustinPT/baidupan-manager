@@ -48,7 +48,7 @@ class GatewaySettings:
 
     def merged(self, overrides: Mapping[str, Any]) -> GatewaySettings:
         """返回以 ``overrides`` 中非空值覆盖后的新配置。"""
-        values = {
+        values: dict[str, Any] = {
             "host": self.host,
             "port": self.port,
             "access_log": self.access_log,

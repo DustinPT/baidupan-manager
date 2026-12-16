@@ -107,8 +107,8 @@ def list_objects_xml(
             "<StorageClass>STANDARD</StorageClass>"
             "</Contents>"
         )
-    for item in common_prefixes:
-        body.append(f"<CommonPrefixes><Prefix>{_escape(item)}</Prefix></CommonPrefixes>")
+    for prefix in common_prefixes:
+        body.append(f"<CommonPrefixes><Prefix>{_escape(prefix)}</Prefix></CommonPrefixes>")
     body.append("</ListBucketResult>")
     return "".join(body)
 

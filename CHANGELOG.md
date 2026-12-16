@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
+### 新增
+
+- **本地 S3 网关**：新增 `bdm-cli s3 serve`，暴露本地 S3 兼容 endpoint，供 `rclone`、`aws cli`、`restic` 等客户端访问；Bucket 与 S3 凭据由 Web 控制面统一管理，文件数据仍由本机直连百度网盘。
+- **S3 控制面**：Web 端新增 S3 凭据与 Bucket 管理页面（`/s3`）及一键接入指引。
+
+### 变更
+
+- S3 网关运行时改为**完全无状态**：移除网关侧的本地 SQLite 持久化，Multipart 会话与分片元数据仅保存在当前进程内。
+- `Last-Modified` 统一使用百度返回的服务端时间（`server_mtime`），不再持久化 `x-amz-meta-mtime`；对 `rclone` 建议开启 `use_server_modtime = true`。
+
+### 修复
+
+- 修复 `rclone` 在 `ListBuckets`、`HeadObject` 等场景因 `CreationDate` / `Last-Modified` 为空导致的时间解析失败，缺失时统一回退到 Unix 纪元。
+- 实现幂等的 `CreateBucket`（`PUT /{bucket}`），兼容 `rclone` 上传前的 Bucket 预检，避免 405 阻断上传。
+
 ## [0.1.4] - 2026-12-15
 
 ### 修复

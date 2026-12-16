@@ -13,7 +13,7 @@ from __future__ import annotations
 import tempfile
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import BinaryIO, Protocol
+from typing import Protocol
 
 # 分块读取的默认块大小（1 MB）
 DEFAULT_CHUNK_SIZE = 1024 * 1024
@@ -45,7 +45,7 @@ class AdaptiveBuffer:
     def __init__(self, *, threshold_bytes: int, spool_dir: Path | None = None) -> None:
         self._threshold = max(1, int(threshold_bytes))
         # 缓冲需跨方法复用，生命周期由本类 close() 显式管理
-        self._file: BinaryIO = tempfile.SpooledTemporaryFile(  # noqa: SIM115
+        self._file: tempfile.SpooledTemporaryFile[bytes] = tempfile.SpooledTemporaryFile(  # noqa: SIM115
             max_size=self._threshold,
             mode="w+b",
             dir=str(spool_dir) if spool_dir is not None else None,
