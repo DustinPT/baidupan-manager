@@ -10,6 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlparse
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -58,6 +59,9 @@ class Settings(BaseSettings):
     baidu_scope: str = "nd_open_read,nd_open_write"
     baidu_show_dir: int = 1
     baidu_oauth_session_ttl: int = 600
+    # 百度开放平台应用名称（必填）：S3 Bucket 固定映射到
+    # /apps/<应用名>/oss/buckets/<bucket name>，须与百度开放平台申请的应用名一致
+    baidu_app_name: str = Field(min_length=1)
 
     # ---------- 百度 Token 续期 ----------
     token_refresh_ahead: int = 600

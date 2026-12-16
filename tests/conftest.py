@@ -47,5 +47,6 @@ def settings(tmp_path: Path) -> Settings:
         public_base_url="http://testserver",
         baidu_app_key="test-app-key",
         baidu_secret_key="test-secret-key",
+        baidu_app_name="test-app-name",
         token_scheduler_enabled=False,
     )

@@ -47,3 +47,26 @@ class DeviceReportRequest(BaseModel):
     client_version: str = Field(default="", max_length=64)
     os_name: str = Field(default="", max_length=64)
     os_arch: str = Field(default="", max_length=64)
+
+
+class CreateS3BucketRequest(BaseModel):
+    """创建 S3 Bucket 请求。"""
+
+    name: str = Field(min_length=3, max_length=63)
+    note: str = Field(default="", max_length=255)
+
+
+class CreateS3CredentialRequest(BaseModel):
+    """创建 S3 凭据请求。"""
+
+    name: str = Field(default="", max_length=128)
+    buckets: list[str] = Field(default_factory=list)
+
+
+class S3AuthContextRequest(BaseModel):
+    """CLI 网关按请求获取 S3 鉴权上下文的请求。"""
+
+    access_key: str = Field(min_length=1, max_length=64)
+    bucket: str = Field(default="", max_length=63)
+    method: str = Field(default="", max_length=16)
+    canonical_uri: str = Field(default="", max_length=1024)

@@ -1,0 +1,336 @@
+"""对象服务（S3 兼容网关设计 9.6、10.3 – 10.7、11.3）。
+
+负责 Bucket 到百度目录的路径映射，以及 ``ListObjectsV2``、``HeadObject``、
+``GetObject``、``PutObject``、``DeleteObject`` 的实现。所有百度调用都通过
+:class:`~bdm_cli.s3_gateway.deps.BaiduProvider` 执行，从而复用登录态与 Token 刷新。
+
+设计要点：
+
+- 上传对象先写入可回读缓冲 :class:`~bdm_cli.s3_gateway.storage.AdaptiveBuffer`，
+  再交给百度流式上传接口，避免生成完整临时文件。
+- 列表、下载均按流式处理，不将整对象读入内存。
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from typing import Any
+
+from bdm_baidu.client import BaiduPanClient
+from bdm_baidu.download import DownloadInfo
+from bdm_cli.s3_gateway.deps import BaiduProvider, GatewayState
+from bdm_cli.s3_gateway.errors import S3Error
+from bdm_cli.s3_gateway.storage import AdaptiveBuffer
+from bdm_core.errors import ApiCode, BdmError
+
+# ListObjectsV2 单页上限（与 S3 默认一致）
+DEFAULT_MAX_KEYS = 1000
+# 流式转发下载响应体的分块大小（1 MB）
+STREAM_CHUNK_SIZE = 1024 * 1024
+
+
+# --------------------------------------------------------------------------
+# 路径映射
+# --------------------------------------------------------------------------
+def object_path(root_path: str, key: str) -> str:
+    """将 S3 对象 key 映射为百度完整路径。"""
+    base = (root_path or "").rstrip("/")
+    clean = (key or "").lstrip("/")
+    return f"{base}/{clean}" if clean else base
+
+
+def parent_path(path: str) -> str:
+    """返回路径的父目录（根目录返回 ``/``）。"""
+    trimmed = (path or "").rstrip("/")
+    index = trimmed.rfind("/")
+    return trimmed[:index] if index > 0 else "/"
+
+
+# --------------------------------------------------------------------------
+# 上传
+# --------------------------------------------------------------------------
+def new_buffer(state: GatewayState) -> AdaptiveBuffer:
+    """按网关运行参数创建上传缓冲。"""
+    return AdaptiveBuffer(
+        threshold_bytes=state.settings.memory_threshold_bytes,
+        spool_dir=state.spool_dir,
+    )
+
+
+def put_object(
+    state: GatewayState,
+    *,
+    root_path: str,
+    key: str,
+    buffer: AdaptiveBuffer,
+    size: int,
+    etag: str,
+) -> dict[str, Any]:
+    """将缓冲中的对象内容上传到百度。
+
+    :param buffer: 已写入完整对象内容的可回读缓冲。
+    :param size: 对象总字节数。
+    :param etag: 对外返回的 ETag（通常为对象 MD5）。
+    :return: 含 ``etag``、``size``、``path`` 的结果字典。
+    """
+    target = object_path(root_path, key)
+    ensure_parent_dir(state.baidu, target)
+    result = state.baidu.execute(
+        lambda client: client.upload.upload_stream(buffer, target, size)
+    )
+    return {"etag": etag, "size": size, "path": result.path}
+
+
+def ensure_parent_dir(baidu: BaiduProvider, path: str) -> None:
+    """确保目标路径的父目录存在（逐级创建，已存在层级自动跳过）。"""
+    parent = parent_path(path)
+    if parent and parent != "/":
+        baidu.execute(lambda client: client.files.mkdir(parent, exist_ok=True))
+
+
+# --------------------------------------------------------------------------
+# 对象元信息与下载
+# --------------------------------------------------------------------------
+def head_object(state: GatewayState, *, root_path: str, key: str) -> dict[str, Any]:
+    """返回对象元信息（大小、ETag、修改时间）。
+
+    :raises S3Error: 对象不存在或为目录时抛出 ``NoSuchKey``。
+    """
+    target = object_path(root_path, key)
+    try:
+        entry = state.baidu.execute(lambda client: client.files.stat(target))
+    except BdmError as exc:
+        raise _object_error(exc, key) from exc
+    if entry.isdir:
+        raise S3Error("NoSuchKey", f"对象不存在：{key}", status_code=404)
+    return {
+        "size": entry.size,
+        "etag": entry.md5,
+        "mtime": entry.mtime,
+        "content_type": "application/octet-stream",
+    }
+
+
+def get_object_info(state: GatewayState, *, root_path: str, key: str) -> DownloadInfo:
+    """解析对象的下载元信息（含临时下载地址）。
+
+    :raises S3Error: 对象不存在时抛出 ``NoSuchKey``。
+    """
+    target = object_path(root_path, key)
+    try:
+        return state.baidu.execute(lambda client: client.download.resolve(path=target))
+    except BdmError as exc:
+        raise _object_error(exc, key) from exc
+
+
+def stream_object(
+    state: GatewayState,
+    info: DownloadInfo,
+    *,
+    offset: int,
+    length: int,
+    chunk_size: int = STREAM_CHUNK_SIZE,
+) -> Iterable[bytes]:
+    """边读边转发百度下载响应体，避免整对象驻留内存。"""
+    manager = state.baidu.execute(
+        lambda client: client.download.open_stream(info, offset=offset, length=length)
+    )
+    with manager as response:
+        if response.status_code >= 400:
+            raise S3Error("InternalError", "无法从百度获取对象内容", status_code=502)
+        for chunk in response.iter_bytes(chunk_size):
+            if chunk:
+                yield chunk
+
+
+def parse_range(header: str, size: int) -> tuple[int, int] | None:
+    """解析 HTTP ``Range`` 头，返回 ``(offset, length)``；无有效范围时返回 ``None``。
+
+    :raises S3Error: 范围语法非法或不可满足时抛出。
+    """
+    if not header or not header.startswith("bytes="):
+        return None
+    spec = header[len("bytes=") :].strip()
+    start_text, _, end_text = spec.partition("-")
+    try:
+        if start_text == "":
+            suffix = int(end_text)
+            if suffix <= 0:
+                raise ValueError
+            offset = max(0, size - suffix)
+            return offset, size - offset
+        offset = int(start_text)
+        end = int(end_text) if end_text else size - 1
+    except ValueError as exc:
+        raise S3Error("InvalidArgument", "Range 头格式不正确", status_code=400) from exc
+    if offset >= size or offset > end:
+        raise S3Error("InvalidRange", "请求的字节范围不可满足", status_code=416)
+    end = min(end, size - 1)
+    return offset, end - offset + 1
+
+
+# --------------------------------------------------------------------------
+# 删除
+# --------------------------------------------------------------------------
+def delete_object(state: GatewayState, *, root_path: str, key: str) -> None:
+    """删除对象；对象不存在时视为成功（S3 幂等语义）。"""
+    target = object_path(root_path, key)
+    try:
+        state.baidu.execute(lambda client: client.files.delete([target]))
+    except BdmError as exc:
+        if exc.code != ApiCode.NOT_FOUND:
+            raise _object_error(exc, key) from exc
+
+
+# --------------------------------------------------------------------------
+# 列表
+# --------------------------------------------------------------------------
+def list_objects(
+    state: GatewayState,
+    *,
+    root_path: str,
+    prefix: str = "",
+    delimiter: str = "",
+    max_keys: int = DEFAULT_MAX_KEYS,
+    continuation_token: str = "",
+    start_after: str = "",
+) -> dict[str, Any]:
+    """实现 ``ListObjectsV2`` 的列表、前缀与分隔符语义。
+
+    :return: 含 ``contents``、``common_prefixes``、``is_truncated``、``next_token``。
+    """
+    limit = _limit(max_keys)
+    directory = _list_directory(root_path, prefix)
+    entries = _list_dir(state, directory, recursive=not delimiter)
+
+    items: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        entry_path = _entry_path(entry, directory)
+        key = _relative_key(root_path, entry_path)
+        if entry.isdir:
+            key = f"{key}/"
+        if prefix and not key.startswith(prefix):
+            continue
+        remainder = key[len(prefix) :]
+        if delimiter and delimiter in remainder:
+            index = remainder.index(delimiter)
+            common = prefix + remainder[: index + len(delimiter)]
+            items[common] = {"key": common, "prefix": True}
+            continue
+        if entry.isdir:
+            continue
+        items[key] = {
+            "key": key,
+            "size": entry.size,
+            "etag": entry.md5,
+            "last_modified": _iso(entry.mtime),
+        }
+
+    ordered = sorted(items.values(), key=lambda item: item["key"])
+    marker = _decode_token(continuation_token) or (start_after or "")
+    if marker:
+        ordered = [item for item in ordered if item["key"] > marker]
+
+    truncated = len(ordered) > limit
+    selected = ordered[:limit]
+    contents = [item for item in selected if not item.get("prefix")]
+    common_prefixes = [item["key"] for item in selected if item.get("prefix")]
+    next_token = _encode_token(selected[-1]["key"]) if truncated and selected else ""
+    return {
+        "contents": contents,
+        "common_prefixes": common_prefixes,
+        "is_truncated": truncated,
+        "next_token": next_token,
+    }
+
+
+# --------------------------------------------------------------------------
+# 内部工具
+# --------------------------------------------------------------------------
+def _object_error(error: BdmError, key: str) -> Exception:
+    """将百度错误映射为对象级 S3 错误（不存在映射为 ``NoSuchKey``）。"""
+    if error.code == ApiCode.NOT_FOUND:
+        return S3Error("NoSuchKey", f"对象不存在：{key}", status_code=404)
+    return error
+
+
+def _list_directory(root_path: str, prefix: str) -> str:
+    """根据前缀推导需要列举的百度目录。"""
+    if not prefix:
+        return (root_path or "").rstrip("/") or "/"
+    full = object_path(root_path, prefix)
+    if full.endswith("/"):
+        return full.rstrip("/") or "/"
+    return parent_path(full)
+
+
+def _list_dir(state: GatewayState, directory: str, *, recursive: bool) -> list:
+    """列出指定目录，目录不存在时返回空列表。"""
+    try:
+        return state.baidu.execute(lambda client: _collect(client, directory, recursive))
+    except BdmError as exc:
+        if exc.code == ApiCode.NOT_FOUND:
+            return []
+        raise
+
+
+def _collect(client: BaiduPanClient, directory: str, recursive: bool) -> list:
+    """在单次百度会话内完整读取目录列表（避免惰性迭代跨越会话）。"""
+    if recursive:
+        return list(client.files.iter_dir(directory, recursion=True))
+    return client.files.list_dir(directory)
+
+
+def _entry_path(entry: Any, directory: str) -> str:
+    """返回条目在百度上的完整路径。"""
+    if entry.path:
+        return entry.path
+    return f"{directory.rstrip('/')}/{entry.filename}"
+
+
+def _relative_key(root_path: str, path: str) -> str:
+    """将百度完整路径还原为相对 Bucket 根目录的对象 key。"""
+    base = (root_path or "").rstrip("/")
+    if path == base:
+        return ""
+    if path.startswith(base + "/"):
+        return path[len(base) + 1 :]
+    return path.lstrip("/")
+
+
+def _limit(max_keys: int) -> int:
+    """规范化单页大小，限制在 ``1..DEFAULT_MAX_KEYS``。"""
+    try:
+        value = int(max_keys)
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_KEYS
+    return max(1, min(value, DEFAULT_MAX_KEYS))
+
+
+def _iso(mtime: int) -> str:
+    """将百度修改时间（Unix 秒）格式化为 S3 的 ISO 8601 形态。
+
+    mtime 缺失时回退到 Unix 纪元：S3 SDK 要求时间字段非空，空字符串会导致
+    客户端解析 ``LastModified`` 失败。
+    """
+    if not mtime:
+        return "1970-01-01T00:00:00.000Z"
+    return datetime.fromtimestamp(int(mtime), tz=UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def _encode_token(key: str) -> str:
+    """将续传游标编码为对客户端透明的 token。"""
+    return base64.urlsafe_b64encode(key.encode("utf-8")).decode("ascii")
+
+
+def _decode_token(token: str) -> str:
+    """解析续传游标；格式非法时返回空串（按从头开始处理）。"""
+    if not token:
+        return ""
+    try:
+        return base64.urlsafe_b64decode(token.encode("ascii")).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError):
+        return ""

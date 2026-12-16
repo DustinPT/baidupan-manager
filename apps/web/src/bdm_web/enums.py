@@ -50,6 +50,13 @@ class RotationStatus(StrEnum):
     FAILED = "failed"
 
 
+class S3CredentialStatus(StrEnum):
+    """S3 访问凭据状态。"""
+
+    ACTIVE = "active"
+    REVOKED = "revoked"
+
+
 class ActorType(StrEnum):
     """审计日志操作者类型。"""
 
@@ -94,6 +101,12 @@ class AuditEvent(StrEnum):
     APIKEY_AUTH_FAILED = "apikey_auth_failed"
     CLI_TOKEN_ISSUED = "cli_token_issued"
 
+    S3_BUCKET_CREATE = "s3_bucket_create"
+    S3_BUCKET_UPDATE = "s3_bucket_update"
+    S3_CREDENTIAL_CREATE = "s3_credential_create"
+    S3_CREDENTIAL_REVOKE = "s3_credential_revoke"
+    S3_AUTH_CONTEXT = "s3_auth_context"
+
     SYSTEM_ERROR = "system_error"
 
 
@@ -128,5 +141,10 @@ AUDIT_EVENT_LABELS: dict[str, str] = {
     AuditEvent.DEVICE_REVOKE_ALL.value: "撤销全部设备",
     AuditEvent.APIKEY_AUTH_FAILED.value: "API Key 校验失败",
     AuditEvent.CLI_TOKEN_ISSUED.value: "CLI 获取 Token",
+    AuditEvent.S3_BUCKET_CREATE.value: "创建 S3 Bucket",
+    AuditEvent.S3_BUCKET_UPDATE.value: "更新 S3 Bucket",
+    AuditEvent.S3_CREDENTIAL_CREATE.value: "创建 S3 凭据",
+    AuditEvent.S3_CREDENTIAL_REVOKE.value: "吊销 S3 凭据",
+    AuditEvent.S3_AUTH_CONTEXT.value: "S3 鉴权上下文请求",
     AuditEvent.SYSTEM_ERROR.value: "系统异常",
 }

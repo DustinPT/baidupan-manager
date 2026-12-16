@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from bdm_baidu.http import PAN_HOST, BaiduHttp, parse_json, raise_for_errno
 
@@ -26,6 +27,27 @@ DEFAULT_BLOCK_SIZE = 4 * 1024 * 1024
 EMPTY_BLOCK_MD5 = hashlib.md5(b"").hexdigest()
 # 分片上传接口主机
 PCS_HOST = "https://d.pcs.baidu.com"
+
+
+class RewindableStream(Protocol):
+    """可回到开头的顺序二进制流。
+
+    本地文件对象、内存缓冲、spool 缓冲与 Multipart 逻辑流都满足该协议，
+    因此上传接口无需感知输入的具体形态。
+    """
+
+    def read(self, size: int = ...) -> bytes:
+        """读取至多 ``size`` 字节，到达末尾时返回空字节串。"""
+        ...
+
+    def seek(self, offset: int, whence: int = ...) -> int:
+        """移动读取位置，上传流程只会调用 ``seek(0)``。"""
+        ...
+
+
+def _rewind(source: RewindableStream) -> None:
+    """把输入流回到开头，保证可重复读取。"""
+    source.seek(0)
 
 
 @dataclass(slots=True)
@@ -91,6 +113,27 @@ class BaiduUploadApi:
                 if not block:
                     break
                 digests.append(hashlib.md5(block).hexdigest())
+        return digests or [EMPTY_BLOCK_MD5]
+
+    def iter_block_md5s(
+        self, source: RewindableStream, *, block_size: int | None = None
+    ) -> Iterator[str]:
+        """按分片顺序迭代输入流的 MD5（每次仅驻留一个分片）。
+
+        :param source: 可回读的顺序二进制流，迭代前应保证位于开头。
+        """
+        chunk = block_size or self.block_size
+        while True:
+            block = source.read(chunk)
+            if not block:
+                return
+            yield hashlib.md5(block).hexdigest()
+
+    def collect_block_md5s(
+        self, source: RewindableStream, *, block_size: int | None = None
+    ) -> list[str]:
+        """返回输入流的完整分片 MD5 列表，空流返回单条空分片摘要。"""
+        digests = list(self.iter_block_md5s(source, block_size=block_size))
         return digests or [EMPTY_BLOCK_MD5]
 
     # ---------- 三个上传步骤 ----------
@@ -217,6 +260,56 @@ class BaiduUploadApi:
         result = self.create_file(remote_path, size, md5s, session_id)
         result.uploaded_blocks = uploaded
         result.skipped_blocks = skipped
+        return result
+
+    def upload_stream(
+        self,
+        source: RewindableStream,
+        remote_path: str,
+        size: int,
+        *,
+        block_size: int | None = None,
+        progress: Callable[[int], None] | None = None,
+        on_session: Callable[[str], None] | None = None,
+        on_part: Callable[[int], None] | None = None,
+    ) -> UploadResult:
+        """从可回读流完成一次完整上传（内存缓冲、spool、逻辑流均可）。
+
+        :param source: 可回读的顺序二进制流；本方法会两次顺序读取（先算摘要、
+            再逐块上传），调用前无需关心当前位置。
+        :param size: 对象总字节数。
+        :param progress: 每上传一个分片后回调，参数为该分片字节数。
+        :param on_session: 预上传完成后回调，参数为 ``uploadid``。
+        :param on_part: 每个分片成功后回调，参数为该分片序号。
+        """
+        chunk = block_size or self.block_size
+        _rewind(source)
+        md5s = self.collect_block_md5s(source, block_size=chunk)
+
+        pre = self.precreate(remote_path, size, md5s)
+        needed = {int(i) for i in pre.block_list}
+        if on_session is not None:
+            on_session(pre.uploadid)
+
+        _rewind(source)
+        uploaded = 0
+        index = 0
+        while True:
+            block = source.read(chunk)
+            if not block:
+                break
+            if index in needed:
+                self.upload_slice(remote_path, pre.uploadid, index, block)
+                uploaded += 1
+                if progress is not None:
+                    progress(len(block))
+                if on_part is not None:
+                    on_part(index)
+            index += 1
+
+        result = self.create_file(remote_path, size, md5s, pre.uploadid)
+        result.uploaded_blocks = uploaded
+        result.skipped_blocks = len(md5s) - uploaded
         return result
 
     def close(self) -> None:

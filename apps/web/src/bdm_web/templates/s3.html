@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% block title %}S3 网关 - {{ app_name }}{% endblock %}
+
+{% block content %}
+<h1 class="page-title">S3 兼容网关</h1>
+
+<section class="card">
+  <h2 class="card-title">使用说明</h2>
+  <p class="muted">
+    在部署了 <code>bdm-cli</code> 的主机上启动本地网关后，即可用任意 S3 客户端（AWS CLI、boto3、rclone 等）
+    以 path-style 方式访问百度网盘。文件上传下载由本机直连百度，不经过本 Web 服务。
+  </p>
+  <dl class="kv">
+    <dt>Bucket 映射目录</dt>
+    <dd class="mono small">/apps/{{ baidu_app_name }}/oss/buckets/&lt;bucket name&gt;</dd>
+    <dt>网关监听地址</dt>
+    <dd class="mono small">127.0.0.1:19141（由 <code>bdm-cli s3 serve</code> 决定，
+      可用 <code>--host</code> / <code>--port</code> 覆盖）</dd>
+    <dt>启动命令</dt>
+    <dd><code>bdm-cli s3 serve</code></dd>
+  </dl>
+  <p class="muted">
+    接入示例：<code>aws --endpoint-url http://127.0.0.1:19141 s3 ls</code>
+  </p>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2 class="card-title">Bucket 列表</h2>
+    <div class="actions">
+      <button type="button" class="btn" id="create-bucket-btn">创建 Bucket</button>
+    </div>
+  </div>
+
+  <form method="post" action="/s3/buckets/create" class="form form-inline" id="create-bucket-form" hidden>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field"><span>Bucket 名称</span><input type="text" name="name" required
+        pattern="[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]" minlength="3" maxlength="63"
+        placeholder="my-bucket"></label>
+    <label class="field"><span>备注</span><input type="text" name="note" maxlength="255"></label>
+    <button type="submit" class="btn btn-primary">创建</button>
+  </form>
+
+  {% if buckets %}
+  <table class="table">
+    <thead>
+      <tr>
+        <th>Bucket 名称</th>
+        <th>映射目录</th>
+        <th>备注</th>
+        <th>状态</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for bucket in buckets %}
+      <tr>
+        <td><code>{{ bucket.name }}</code></td>
+        <td class="mono small">{{ bucket.root_path }}</td>
+        <td>{{ bucket.note or '-' }}</td>
+        <td>
+          {% if bucket.enabled %}<span class="badge badge-ok">已启用</span>
+          {% else %}<span class="badge badge-off">已停用</span>{% endif %}
+        </td>
+        <td class="actions-cell">
+          <form method="post" action="/s3/buckets/{{ bucket.id }}/toggle" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="btn btn-sm">{{ '停用' if bucket.enabled else '启用' }}</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">暂无 Bucket。点击「创建 Bucket」新增第一个。</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2 class="card-title">S3 访问凭据</h2>
+    <div class="actions">
+      <button type="button" class="btn" id="create-credential-btn">创建凭据</button>
+    </div>
+  </div>
+
+  {% if new_secret %}
+  <div class="alert alert-ok">
+    <p><strong>请立即保存以下凭据，Secret Key 关闭后将无法再次查看。</strong></p>
+    <p>Access Key：<code class="apikey">{{ new_access_key }}</code></p>
+    <p>Secret Key：<code class="apikey">{{ new_secret }}</code></p>
+    <p class="muted">
+      CLI 配置示例：
+      <code>export AWS_ACCESS_KEY_ID={{ new_access_key }} AWS_SECRET_ACCESS_KEY=&lt;secret&gt;</code>
+    </p>
+  </div>
+  {% endif %}
+
+  <form method="post" action="/s3/credentials/create" class="form form-inline"
+        id="create-credential-form" hidden>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field"><span>凭据名称</span><input type="text" name="name" maxlength="128"
+        placeholder="本机备份工具"></label>
+    <label class="field"><span>允许的 Bucket（逗号分隔，留空表示全部）</span>
+      <input type="text" name="buckets" placeholder="archive, backup"></label>
+    <button type="submit" class="btn btn-primary">生成凭据</button>
+  </form>
+
+  {% if credentials %}
+  <table class="table">
+    <thead>
+      <tr>
+        <th>Access Key</th>
+        <th>名称</th>
+        <th>允许的 Bucket</th>
+        <th>最近使用</th>
+        <th>最近 IP</th>
+        <th>状态</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for credential in credentials %}
+      <tr>
+        <td class="mono small">{{ credential.access_key }}</td>
+        <td>{{ credential.name or '-' }}</td>
+        <td>
+          {% if credential.buckets %}{{ credential.buckets | join(', ') }}
+          {% else %}<span class="muted">全部</span>{% endif %}
+        </td>
+        <td>{{ credential.last_used_at | dt }}</td>
+        <td class="mono small">{{ credential.last_used_ip or '-' }}</td>
+        <td>
+          {% if credential.status == 'active' %}<span class="badge badge-ok">可用</span>
+          {% else %}<span class="badge badge-off">已吊销</span>{% endif %}
+        </td>
+        <td class="actions-cell">
+          {% if credential.status == 'active' %}
+          <form method="post" action="/s3/credentials/{{ credential.id }}/revoke" class="inline-form"
+                onsubmit="return confirm('确认吊销该凭据？后续请求将立即失效。');">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="btn btn-sm btn-danger">吊销</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">暂无 S3 凭据。点击「创建凭据」生成第一组 Access Key / Secret Key。</p>
+  {% endif %}
+</section>
+
+<script src="/static/app.js" defer></script>
+{% endblock %}

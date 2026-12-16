@@ -40,6 +40,7 @@ def _files_api(handler: Any) -> BaiduFileApi:
 
 
 def _entry(fsid: int, name: str, *, isdir: int = 0, size: int = 0) -> dict[str, Any]:
+    # 字段名与百度真实响应一致：时间为 server_*（服务端）与 local_*（客户端）
     return {
         "fs_id": fsid,
         "server_filename": name,
@@ -47,8 +48,10 @@ def _entry(fsid: int, name: str, *, isdir: int = 0, size: int = 0) -> dict[str, 
         "isdir": isdir,
         "size": size,
         "md5": "d41d8cd98f00b204e9800998ecf8427e",
-        "ctime": 1_700_000_000,
-        "mtime": 1_700_000_100,
+        "server_ctime": 1_700_000_000,
+        "server_mtime": 1_700_000_100,
+        "local_ctime": 1_699_999_000,
+        "local_mtime": 1_699_999_100,
     }
 
 
@@ -67,6 +70,9 @@ def test_list_dir_parses_entries_and_sends_params() -> None:
     assert [i.filename for i in items] == ["a.txt", "sub"]
     assert items[0].isdir is False and items[0].size == 12
     assert items[1].isdir is True
+    # server_* 优先于 local_*
+    assert items[0].mtime == 1_700_000_100
+    assert items[0].ctime == 1_700_000_000
     assert seen["method"] == "list"
     assert seen["dir"] == "/apps"
     assert seen["order"] == "size"

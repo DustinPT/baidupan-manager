@@ -111,7 +111,7 @@ class WebApiClient:
 
         code = int(payload.get("code") or 0)
         message = str(payload.get("message") or "Web 服务请求失败")
-        raise CliError(message, exit_code=_exit_code_for_api(code))
+        raise CliError(message, exit_code=_exit_code_for_api(code), api_code=code)
 
     # ---------- 业务接口 ----------
     def device_status(self, *, api_key: str | None = None) -> dict[str, Any]:

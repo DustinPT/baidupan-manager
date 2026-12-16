@@ -8,7 +8,16 @@ from __future__ import annotations
 
 from fastapi import FastAPI
 
-from bdm_web.routers import auth, baidu_oauth, cli, devices, health, pages
+from bdm_web.routers import (
+    auth,
+    baidu_oauth,
+    cli,
+    cli_s3,
+    devices,
+    health,
+    pages,
+    s3_admin,
+)
 
 
 def register_routers(app: FastAPI) -> None:
@@ -21,4 +30,7 @@ def register_routers(app: FastAPI) -> None:
     app.include_router(devices.router)
     app.include_router(devices.api)
     app.include_router(cli.api)
+    app.include_router(cli_s3.api)
+    app.include_router(s3_admin.router)
+    app.include_router(s3_admin.api)
     app.include_router(pages.router)

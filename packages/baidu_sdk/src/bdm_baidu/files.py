@@ -41,7 +41,12 @@ class BaiduFile:
 
     @classmethod
     def from_entry(cls, entry: Mapping[str, Any]) -> BaiduFile:
-        """从百度返回的条目字典构造实例，兼容字段缺失。"""
+        """从百度返回的条目字典构造实例，兼容字段缺失。
+
+        百度实际返回的时间字段为 ``server_*``（服务端时间）与 ``local_*``（客户端
+        记录时间）；此处按「服务端优先、客户端兜底」取值，并兼容 ``mtime`` / ``ctime``
+        这类简化字段名。
+        """
         return cls(
             fsid=int(entry.get("fs_id") or entry.get("fsid") or 0),
             filename=str(entry.get("server_filename") or entry.get("filename") or ""),
@@ -50,8 +55,12 @@ class BaiduFile:
             size=int(entry.get("size") or 0),
             category=int(entry.get("category") or 0),
             md5=str(entry.get("md5") or ""),
-            ctime=int(entry.get("ctime") or 0),
-            mtime=int(entry.get("mtime") or 0),
+            ctime=int(
+                entry.get("server_ctime") or entry.get("local_ctime") or entry.get("ctime") or 0
+            ),
+            mtime=int(
+                entry.get("server_mtime") or entry.get("local_mtime") or entry.get("mtime") or 0
+            ),
         )
 
     def to_dict(self) -> dict[str, Any]:

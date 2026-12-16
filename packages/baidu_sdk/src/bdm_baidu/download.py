@@ -220,10 +220,40 @@ class BaiduDownloadApi:
 
     def _open_dlink(self, dlink: str, *, offset: int) -> AbstractContextManager[httpx.Response]:
         """构造下载请求（附带 Token；断点续传时附带 Range 头）。"""
+        return self._dlink.stream(
+            "GET", self._with_token(dlink), headers=self._range_headers(offset, None)
+        )
+
+    def open_stream(
+        self,
+        info: DownloadInfo,
+        *,
+        offset: int = 0,
+        length: int | None = None,
+    ) -> AbstractContextManager[httpx.Response]:
+        """打开下载地址的流式响应，供需要自行转发响应体的调用方使用。
+
+        本地网关的 ``GetObject`` 通过本方法按 ``Range`` 边读边转发，避免整文件
+        驻留内存。
+
+        :param info: 已解析的下载元信息。
+        :param offset: 起始字节偏移；大于 0 时携带 ``Range`` 头。
+        :param length: 需要读取的字节数；为 ``None`` 时读取到结尾。
+        """
+        return self._dlink.stream(
+            "GET",
+            self._with_token(info.dlink),
+            headers=self._range_headers(offset, length),
+        )
+
+    def _range_headers(self, offset: int, length: int | None) -> dict[str, str]:
+        """构造下载请求头（含按需附加的 ``Range``）。"""
         headers = {"User-Agent": DLINK_USER_AGENT}
-        if offset > 0:
+        if length is not None:
+            headers["Range"] = f"bytes={offset}-{offset + length - 1}"
+        elif offset > 0:
             headers["Range"] = f"bytes={offset}-"
-        return self._dlink.stream("GET", self._with_token(dlink), headers=headers)
+        return headers
 
     def _with_token(self, dlink: str) -> str:
         """为下载地址附加 Access Token（下载地址本身可能已带授权参数）。"""

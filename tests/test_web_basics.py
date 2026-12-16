@@ -97,6 +97,7 @@ def test_setup_page_available_without_admin(tmp_path) -> None:
         secret_key="another-secret-key",
         encryption_key=generate_key(),
         public_base_url="http://testserver",
+        baidu_app_name="test-app",
     )
     with _client(settings) as client:
         resp = client.get("/login", follow_redirects=False)
@@ -119,6 +120,7 @@ def test_production_setup_requires_bootstrap_token(tmp_path) -> None:
         public_base_url="https://testserver",
         baidu_app_key="test-app-key",
         baidu_secret_key="test-secret-key",
+        baidu_app_name="test-app",
         token_scheduler_enabled=False,
         setup_token="setup-secret-token",
     )
@@ -145,6 +147,7 @@ def test_production_setup_can_create_admin_with_bootstrap_token(tmp_path) -> Non
         public_base_url="https://testserver",
         baidu_app_key="test-app-key",
         baidu_secret_key="test-secret-key",
+        baidu_app_name="test-app",
         token_scheduler_enabled=False,
         setup_token="setup-secret-token",
     )

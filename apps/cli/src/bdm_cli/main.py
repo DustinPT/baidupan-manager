@@ -27,6 +27,7 @@ from bdm_cli.commands.files import (
     tree,
     whoami,
 )
+from bdm_cli.commands.s3 import s3_app
 from bdm_cli.commands.upload import upload
 from bdm_cli.context import CliContext
 from bdm_cli.output import Renderer
@@ -103,6 +104,7 @@ app.command("download")(download)
 # 子命令组
 app.add_typer(auth_app, name="auth")
 app.add_typer(device_app, name="device")
+app.add_typer(s3_app, name="s3")
 
 
 def main() -> None:

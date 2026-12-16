@@ -190,6 +190,10 @@ input:focus, select:focus { outline: 2px solid #bfdbfe; border-color: var(--prim
 
 .apikey { display: block; padding: 10px; margin: 8px 0; word-break: break-all; background: #111827; color: #f9fafb; }
 
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+.field-check { flex-direction: row; align-items: center; gap: 8px; flex: none; }
+.field-check > span { font-size: 14px; color: inherit; }
+
 @media (max-width: 640px) {
   .kv { grid-template-columns: 1fr; gap: 2px 0; }
   .kv dt { margin-top: 8px; }

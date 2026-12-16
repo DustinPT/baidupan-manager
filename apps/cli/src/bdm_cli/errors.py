@@ -32,12 +32,20 @@ class CliError(Exception):
 
     :param message: 面向用户的错误描述，不得包含任何敏感凭证。
     :param exit_code: 进程退出码。
+    :param api_code: 由 Web 业务错误映射而来的业务错误码；本地错误为 0。
     """
 
-    def __init__(self, message: str, *, exit_code: ExitCode = ExitCode.GENERAL) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        exit_code: ExitCode = ExitCode.GENERAL,
+        api_code: int = 0,
+    ) -> None:
         super().__init__(message)
         self.message = message
         self.exit_code = exit_code
+        self.api_code = api_code
 
 
 def exit_code_for(error: Exception) -> ExitCode:

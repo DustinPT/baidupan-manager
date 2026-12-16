@@ -34,6 +34,7 @@ from bdm_web.enums import (
     DeviceStatus,
     OAuthSessionStatus,
     RotationStatus,
+    S3CredentialStatus,
 )
 
 
@@ -266,3 +267,49 @@ class SystemConfig(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow, nullable=False
     )
+
+
+class S3Bucket(Base):
+    """S3 Bucket 映射（S3 网关控制面）。
+
+    Bucket 固定映射到 ``/apps/<百度网盘 App Name>/oss/buckets/<bucket name>``，
+    因此本地无需保存映射路径，只需保存 Bucket 名与启用状态即可。
+    """
+
+    __tablename__ = "s3_bucket"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(63), unique=True, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    note: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class S3Credential(Base):
+    """S3 访问凭据（AK/SK）。
+
+    明文 ``secret_key`` 只在创建时返回一次，服务端仅保存密文；SigV4 需要原始
+    ``secret_key`` 才能验签，因此本表必须保存密文而非哈希。
+    """
+
+    __tablename__ = "s3_credential"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    access_key: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    secret_key_enc: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    name: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), default=S3CredentialStatus.ACTIVE.value, nullable=False
+    )
+    # 允许访问的 Bucket 名列表；为空表示可访问全部已启用 Bucket
+    buckets: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_used_ip: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

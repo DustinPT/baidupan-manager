@@ -14,6 +14,7 @@
 - **CLI 设备授权**：Web 生成 API Key 并绑定设备，支持轮换、重命名与撤销；撤销后本地凭证立即失效（`token_version` 同步）。
 - **文件操作**：`ls / tree / search / stat / mkdir / rm / mv / cp / rename`。
 - **上传下载**：分片上传、秒传、断点续传、并发、冲突策略（`fail / overwrite / rename`）、下载完整性校验（大小 + MD5）。
+- **本地 S3 网关**：`bdm-cli s3 serve` 可暴露本地 S3 兼容 endpoint，供 `rclone`、`aws cli`、`restic` 等客户端访问；Bucket 与 S3 凭据由 Web 控制面统一管理，文件数据仍由本机直连百度网盘。
 - **安全**：凭证加密存储、密钥不下发 CLI、日志脱敏、登录与 API Key 失败限流、审计日志。
 - **运维**：SQLite 与密钥在线备份/恢复、健康检查（`/healthz`）、审计日志。
 
@@ -144,6 +145,49 @@ uvx bdm-cli download /temp/a.pdf /temp/b.pdf ./downloads
 ```
 
 **退出码**（需求 8.5）：`0` 成功、`1` 通用错误、`2` 用法错误、`3` 未认证、`4` 无权限、`5` 未找到、`6` 冲突、`7` 网络错误、`8` 传输失败、`9` 已取消。
+
+## S3 网关使用
+
+`bdm-cli` 可以启动一个本地 S3 兼容网关，供 `aws cli`、`rclone`、`restic` 等客户端访问：
+
+```bash
+uv run bdm-cli s3 serve --host 127.0.0.1 --port 19141
+```
+
+使用前提：
+
+1. 已在 Web 控制面创建 S3 凭据与 Bucket
+2. 本机已执行 `bdm-cli login`
+3. S3 客户端指向本地 endpoint `http://127.0.0.1:19141`
+
+### rclone 示例
+
+```text
+[bdm-local]
+type = s3
+provider = Other
+access_key_id = <access_key>
+secret_access_key = <secret_key>
+endpoint = http://127.0.0.1:19141
+region = us-east-1
+force_path_style = true
+use_server_modtime = true
+```
+
+常用操作：
+
+```bash
+rclone ls bdm-local:backups
+rclone copy ./demo.txt bdm-local:backups/demo.txt
+rclone copy bdm-local:backups/demo.txt ./demo.txt
+```
+
+### 当前语义与限制
+
+- 网关运行时是**无状态**的：不再为 S3 网关额外持久化本地 SQLite 状态。
+- `Last-Modified` 使用百度返回的服务端时间；不保留源文件原始 `mtime`。对 `rclone` 建议开启 `use_server_modtime = true`。
+- Multipart 上传会话仅保存在当前网关进程内；网关重启后，未完成的 multipart 上传需要由客户端重新发起。
+- 分片内容在超过内存阈值后会暂时溢出到本地 spool 文件，但仅作为当前进程生命周期内的临时缓冲。
 
 ## 配置说明
 
