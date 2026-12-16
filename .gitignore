@@ -25,6 +25,7 @@ data/
 # 上传下载临时与任务状态
 .bdm/
 *.bdmtmp
+.trae/specs/
 
 # 系统
 .DS_Store
