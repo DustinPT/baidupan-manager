@@ -234,7 +234,8 @@ class BaiduFileApi:
 
         在百度「目录授权」下，授权范围之外的祖先目录（如 ``/apps``）不可写，
         重复创建会返回 ``errno=102``。因此创建链中**已存在的层级一律跳过**，
-        仅对缺失层级发起创建请求；``exist_ok`` 只作用于最末一级目标目录。
+        仅对缺失层级发起创建请求；当 ``exist_ok=True`` 时，若最末一级目录已存在，
+        也直接复用该目录而不再发起创建请求。
 
         :param exist_ok: 目标目录已存在时是否视为成功。
         :param parents: 为 ``False`` 时只处理目标目录，不涉及父级。
@@ -245,6 +246,12 @@ class BaiduFileApi:
         for level in levels[:-1]:
             if not self._dir_exists(level):
                 self._create_dir(level, exist_ok=True)
+        if exist_ok:
+            try:
+                return self.stat(levels[-1]).fsid
+            except BaiduApiError as exc:
+                if exc.errno not in _NOT_FOUND_ERRNOS:
+                    raise
         return self._create_dir(levels[-1], exist_ok=exist_ok)
 
     def _dir_exists(self, path: str) -> bool:
@@ -261,7 +268,7 @@ class BaiduFileApi:
         response = self._http.post(
             "/rest/2.0/xpan/file",
             params={"method": "create", "access_token": self.access_token},
-            data={"path": path, "isdir": 1, "rtype": 1, "mode": 0},
+            data={"path": path, "isdir": 1, "rtype": 0, "mode": 0},
         )
         payload = parse_json(response, context="百度创建目录接口")
         errno = int(payload.get("errno") or 0)
