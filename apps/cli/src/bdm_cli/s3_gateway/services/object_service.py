@@ -6,8 +6,8 @@
 
 设计要点：
 
-- 上传对象先写入可回读缓冲 :class:`~bdm_cli.s3_gateway.storage.AdaptiveBuffer`，
-  再交给百度流式上传接口，避免生成完整临时文件。
+- ``PUT Object`` 使用百度三阶段上传流程；缓冲用于承接客户端请求体，并提供
+  百度 ``precreate`` 所需的可重复读取能力。
 - 列表、下载均按流式处理，不将整对象读入内存。
 """
 
@@ -79,7 +79,7 @@ def put_object(
     target = object_path(root_path, key)
     ensure_parent_dir(state.baidu, target)
     result = state.baidu.execute(
-        lambda client: client.upload.upload_stream(buffer, target, size)
+        lambda client: client.upload.upload_stream(buffer, target, size, rtype=3)
     )
     return {"etag": etag, "size": size, "path": result.path}
 

@@ -180,6 +180,33 @@ def test_mkdir_skips_existing_ancestors() -> None:
     assert fsid == 55
 
 
+def test_mkdir_skips_apps_root_probe_for_authorized_app_tree() -> None:
+    created: list[str] = []
+    listed: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            directory = request.url.params.get("dir", "")
+            listed.append(directory)
+            if directory == "/apps":
+                raise AssertionError("不应为了创建应用目录下子路径而探测 /apps")
+            entries = {
+                "/apps/looploop": [_entry(10, "oss", isdir=1)],
+                "/apps/looploop/oss": [_entry(11, "buckets", isdir=1)],
+                "/apps/looploop/oss/buckets": [_entry(12, "test", isdir=1)],
+            }.get(directory, [])
+            return httpx.Response(200, json={"errno": 0, "list": entries})
+        created.append(dict(httpx.QueryParams(request.content.decode()))["path"])
+        return httpx.Response(200, json={"errno": 0, "fsid": 56})
+
+    fsid = _files_api(handler).mkdir("/apps/looploop/oss/buckets/test/backup")
+
+    assert "/apps" not in listed
+    assert listed == ["/apps/looploop", "/apps/looploop/oss", "/apps/looploop/oss/buckets"]
+    assert created == ["/apps/looploop/oss/buckets/test/backup"]
+    assert fsid == 56
+
+
 def test_mkdir_parents_false_only_touches_target() -> None:
     calls: list[httpx.Request] = []
 
@@ -222,7 +249,7 @@ def test_mkdir_exist_ok_reuses_existing_target_without_create() -> None:
     fsid = _files_api(handler).mkdir("/apps/looploop", exist_ok=True)
 
     assert fsid == 2
-    assert [method for method, _url in calls] == ["GET", "GET"]
+    assert [method for method, _url in calls] == ["GET"]
 
 
 def test_filemanager_parses_per_path_results() -> None:

@@ -287,13 +287,16 @@ class _FakeUpload:
         progress: Any = None,
         on_session: Any = None,
         on_part: Any = None,
+        rtype: int = 0,
     ) -> UploadResult:
         source.seek(0)
         first = source.read()
         source.seek(0)
         assert source.read() == first, "上传流必须可回读且内容一致"
         assert len(first) == size
-        self._pan.uploads.append({"path": remote_path, "data": first, "size": size})
+        self._pan.uploads.append(
+            {"path": remote_path, "data": first, "size": size, "rtype": rtype}
+        )
         self._pan.blobs[remote_path] = first
         self._pan.entries[remote_path] = BaiduFile(
             fsid=99,
@@ -305,6 +308,41 @@ class _FakeUpload:
         )
         if on_session is not None:
             on_session("up-fake")
+        return UploadResult(path=remote_path, fsid=99, size=len(first))
+
+    def upload_once_stream(
+        self,
+        source: Any,
+        remote_path: str,
+        *,
+        size: int,
+        ondup: str = "fail",
+        filename: str = "upload.bin",
+    ) -> UploadResult:
+        source.seek(0)
+        first = source.read()
+        source.seek(0)
+        assert source.read() == first, "上传流必须可回读且内容一致"
+        assert len(first) == size
+        self._pan.uploads.append(
+            {
+                "path": remote_path,
+                "data": first,
+                "size": size,
+                "ondup": ondup,
+                "filename": filename,
+                "mode": "single",
+            }
+        )
+        self._pan.blobs[remote_path] = first
+        self._pan.entries[remote_path] = BaiduFile(
+            fsid=99,
+            filename=remote_path.rsplit("/", 1)[-1],
+            path=remote_path,
+            isdir=False,
+            size=len(first),
+            md5=hashlib.md5(first).hexdigest(),
+        )
         return UploadResult(path=remote_path, fsid=99, size=len(first))
 
 
@@ -689,6 +727,7 @@ def test_put_object_uploads_to_mapped_path(gateway: _Gateway) -> None:
     upload = gateway.baidu.uploads[0]
     assert upload["path"] == f"{ROOT_PATH}/dir/obj.txt"
     assert upload["data"] == payload
+    assert upload["rtype"] == 3
     assert gateway.baidu.mkdirs == [f"{ROOT_PATH}/dir"]
 
 
@@ -793,6 +832,7 @@ def test_multipart_full_flow_rebuilds_object(gateway: _Gateway) -> None:
     assert f'"{expected}-2"' in resp.text
     assert gateway.baidu.uploads[-1]["path"] == f"{ROOT_PATH}/big.bin"
     assert gateway.baidu.uploads[-1]["data"] == part_one + part_two
+    assert gateway.baidu.uploads[-1]["rtype"] == 3
 
 
 def test_multipart_abort_discards_parts(gateway: _Gateway) -> None:

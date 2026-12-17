@@ -75,6 +75,7 @@ def test_precreate_parses_uploadid_and_missing_blocks() -> None:
     def pan(request: httpx.Request) -> httpx.Response:
         seen.update(dict(request.url.params))
         body = dict(httpx.QueryParams(request.content.decode()))
+        seen["rtype"] = body["rtype"]
         seen["block_list"] = body["block_list"]
         return httpx.Response(
             200,
@@ -85,6 +86,7 @@ def test_precreate_parses_uploadid_and_missing_blocks() -> None:
     result = api.precreate("/dst/a.bin", 10, ["m0", "m1"])
 
     assert seen["method"] == "precreate"
+    assert seen["rtype"] == "0"
     assert json.loads(seen["block_list"]) == ["m0", "m1"]
     assert result.uploadid == "up-9"
     assert result.block_list == [1]
@@ -116,6 +118,68 @@ def test_upload_slice_sends_partseq_and_returns_md5() -> None:
     assert digest == "slice-md5"
 
 
+def test_upload_once_stream_sends_ondup_and_file() -> None:
+    seen: dict[str, Any] = {}
+
+    def pcs(request: httpx.Request) -> httpx.Response:
+        seen["params"] = dict(request.url.params)
+        seen["host"] = request.url.host
+        seen["body"] = request.read()
+        return httpx.Response(
+            200,
+            json={"errno": 0, "path": "/dst/a.bin", "fs_id": 7, "size": 5, "md5": "m"},
+        )
+
+    api = _upload_api(lambda _r: httpx.Response(200, json={}), pcs)
+    from io import BytesIO
+
+    result = api.upload_once_stream(
+        BytesIO(b"hello"),
+        "/dst/a.bin",
+        size=5,
+        ondup="overwrite",
+        filename="a.bin",
+    )
+
+    assert seen["params"]["method"] == "upload"
+    assert seen["params"]["path"] == "/dst/a.bin"
+    assert seen["params"]["ondup"] == "overwrite"
+    assert seen["host"] == "c.pcs.baidu.com"
+    assert b'filename="a.bin"' in seen["body"]
+    assert b"hello" in seen["body"]
+    assert result.path == "/dst/a.bin"
+    assert result.fsid == 7
+    assert result.md5 == "m"
+
+
+def test_upload_once_stream_falls_back_to_next_host_on_503() -> None:
+    seen_hosts: list[str] = []
+
+    def pcs(request: httpx.Request) -> httpx.Response:
+        seen_hosts.append(str(request.url.host))
+        if request.url.host == "c.pcs.baidu.com":
+            return httpx.Response(503, json={"error_msg": "busy"})
+        return httpx.Response(
+            200,
+            json={"errno": 0, "path": "/dst/a.bin", "fs_id": 8, "size": 5, "md5": "n"},
+        )
+
+    api = _upload_api(lambda _r: httpx.Response(200, json={}), pcs)
+    from io import BytesIO
+
+    result = api.upload_once_stream(
+        BytesIO(b"hello"),
+        "/dst/a.bin",
+        size=5,
+        ondup="overwrite",
+        filename="a.bin",
+    )
+
+    assert seen_hosts[:2] == ["c.pcs.baidu.com", "c3.pcs.baidu.com"]
+    assert result.fsid == 8
+    assert result.md5 == "n"
+
+
 def test_upload_runs_full_flow(tmp_path: Path) -> None:
     source = tmp_path / "a.bin"
     source.write_bytes(b"AAAABBBBCC")
@@ -124,8 +188,12 @@ def test_upload_runs_full_flow(tmp_path: Path) -> None:
     parts: list[int] = []
     progress: list[int] = []
 
+    seen: dict[str, str] = {}
+
     def pan(request: httpx.Request) -> httpx.Response:
         method = dict(request.url.params)["method"]
+        body = dict(httpx.QueryParams(request.content.decode()))
+        seen[method] = body["rtype"]
         if method == "precreate":
             return httpx.Response(
                 200, json={"errno": 0, "uploadid": "up-1", "block_list": [0, 1, 2]}
@@ -151,9 +219,30 @@ def test_upload_runs_full_flow(tmp_path: Path) -> None:
     assert session_ids == ["up-1"]
     assert parts == [0, 1, 2]
     assert progress == [4, 4, 2]
+    assert seen == {"precreate": "0", "create": "0"}
     assert result.fsid == 88
     assert result.uploaded_blocks == 3
     assert result.skipped_blocks == 0
+
+
+def test_upload_stream_passes_overwrite_rtype() -> None:
+    seen: dict[str, str] = {}
+
+    def pan(request: httpx.Request) -> httpx.Response:
+        method = dict(request.url.params)["method"]
+        body = dict(httpx.QueryParams(request.content.decode()))
+        seen[method] = body["rtype"]
+        if method == "precreate":
+            return httpx.Response(200, json={"errno": 0, "uploadid": "up-1", "block_list": [0]})
+        return httpx.Response(200, json={"errno": 0, "path": "/dst/a.bin", "fsid": 88, "size": 5})
+
+    api = _upload_api(pan, lambda _r: httpx.Response(200, json={"errno": 0, "md5": "x"}))
+    from io import BytesIO
+
+    result = api.upload_stream(BytesIO(b"hello"), "/dst/a.bin", 5, rtype=3)
+
+    assert seen == {"precreate": "3", "create": "3"}
+    assert result.fsid == 88
 
 
 def test_upload_resume_skips_done_parts(tmp_path: Path) -> None:

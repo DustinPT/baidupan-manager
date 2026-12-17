@@ -1,12 +1,11 @@
 """百度网盘上传接口（需求 6.1 – 6.7）。
 
-实现百度开放平台的分片上传流程：
+同时封装两类上传能力：
 
-1. 预上传 ``precreate``，得到 ``uploadid`` 与仍需上传的分片序号；
-2. 逐片上传到 ``superfile2`` 分片接口；
-3. 调用 ``create`` 创建（提交）文件。
+1. 单步上传：一次 HTTP 请求完成文件内容上传与文件创建；
+2. 分片上传：``precreate`` -> ``superfile2`` -> ``create`` 三阶段流程。
 
-文件内容始终在本地按分片读取并直接发送给百度，不经过 Web 服务；
+文件内容始终由本地流直接发送给百度，不经过 Web 服务；
 默认分片大小为 4 MB，可在构造或调用时调整以控制内存占用。
 """
 
@@ -20,6 +19,7 @@ from pathlib import Path
 from typing import Protocol
 
 from bdm_baidu.http import PAN_HOST, BaiduHttp, parse_json, raise_for_errno
+from bdm_core.errors import ApiCode, BdmError
 
 # 默认上传分片大小（百度普通用户上限 4 MB）
 DEFAULT_BLOCK_SIZE = 4 * 1024 * 1024
@@ -27,6 +27,13 @@ DEFAULT_BLOCK_SIZE = 4 * 1024 * 1024
 EMPTY_BLOCK_MD5 = hashlib.md5(b"").hexdigest()
 # 分片上传接口主机
 PCS_HOST = "https://d.pcs.baidu.com"
+# 单步上传候选主机。优先尝试常见可写 host，最后回退到既有 PCS_HOST。
+SINGLE_UPLOAD_HOSTS = (
+    "https://c.pcs.baidu.com",
+    "https://c3.pcs.baidu.com",
+    "https://panup.pcs.baidu.com",
+    PCS_HOST,
+)
 
 
 class RewindableStream(Protocol):
@@ -48,6 +55,11 @@ class RewindableStream(Protocol):
 def _rewind(source: RewindableStream) -> None:
     """把输入流回到开头，保证可重复读取。"""
     source.seek(0)
+
+
+def _upload_url(host: str) -> str:
+    """构造上传接口完整 URL。"""
+    return f"{host.rstrip('/')}/rest/2.0/pcs/file"
 
 
 @dataclass(slots=True)
@@ -74,6 +86,9 @@ class UploadResult:
     md5: str = ""
     uploaded_blocks: int = 0
     skipped_blocks: int = 0
+
+
+UploadOnDup = str
 
 
 class BaiduUploadApi:
@@ -136,9 +151,72 @@ class BaiduUploadApi:
         digests = list(self.iter_block_md5s(source, block_size=block_size))
         return digests or [EMPTY_BLOCK_MD5]
 
+    # ---------- 单步上传 ----------
+    def upload_once(
+        self,
+        local_path: str | Path,
+        remote_path: str,
+        *,
+        ondup: UploadOnDup = "fail",
+    ) -> UploadResult:
+        """使用百度单步上传接口上传本地文件。"""
+        source = Path(local_path)
+        with source.open("rb") as handle:
+            return self.upload_once_stream(
+                handle,
+                remote_path,
+                size=source.stat().st_size,
+                ondup=ondup,
+                filename=source.name,
+            )
+
+    def upload_once_stream(
+        self,
+        source: RewindableStream,
+        remote_path: str,
+        *,
+        size: int,
+        ondup: UploadOnDup = "fail",
+        filename: str = "upload.bin",
+    ) -> UploadResult:
+        """使用百度单步上传接口上传可回读流。"""
+        last_error: BdmError | None = None
+        for host in SINGLE_UPLOAD_HOSTS:
+            _rewind(source)
+            response = self._pcs.post(
+                _upload_url(host),
+                params={
+                    "method": "upload",
+                    "access_token": self.access_token,
+                    "path": remote_path,
+                    "ondup": ondup,
+                },
+                files={"file": (filename, source, "application/octet-stream")},
+            )
+            if response.status_code >= 500:
+                last_error = BdmError(
+                    ApiCode.UPSTREAM_ERROR,
+                    f"百度单步上传接口返回 HTTP {response.status_code}",
+                )
+                continue
+            payload = parse_json(response, context="百度单步上传接口")
+            raise_for_errno(payload, context="upload")
+            return UploadResult(
+                path=str(payload.get("path") or remote_path),
+                fsid=int(payload.get("fs_id") or payload.get("fsid") or 0),
+                size=int(payload.get("size") or size),
+                md5=str(payload.get("md5") or ""),
+            )
+        raise last_error or BdmError(ApiCode.UPSTREAM_ERROR, "百度单步上传接口不可用")
+
     # ---------- 三个上传步骤 ----------
-    def precreate(self, path: str, size: int, md5s: Sequence[str]) -> PrecreateResult:
-        """调用预上传接口，返回 ``uploadid`` 与仍需上传的分片序号。"""
+    def precreate(
+        self, path: str, size: int, md5s: Sequence[str], *, rtype: int = 0
+    ) -> PrecreateResult:
+        """调用预上传接口，返回 ``uploadid`` 与仍需上传的分片序号。
+
+        :param rtype: 文件冲突策略；0 失败，1 重命名，2 按内容差异重命名，3 覆盖。
+        """
         response = self._http.post(
             "/rest/2.0/xpan/file",
             params={"method": "precreate", "access_token": self.access_token},
@@ -147,6 +225,7 @@ class BaiduUploadApi:
                 "size": size,
                 "isdir": 0,
                 "autoinit": 1,
+                "rtype": str(rtype),
                 "block_list": json.dumps(list(md5s)),
             },
         )
@@ -180,9 +259,18 @@ class BaiduUploadApi:
         return str(payload.get("md5") or "")
 
     def create_file(
-        self, path: str, size: int, md5s: Sequence[str], uploadid: str
+        self,
+        path: str,
+        size: int,
+        md5s: Sequence[str],
+        uploadid: str,
+        *,
+        rtype: int = 0,
     ) -> UploadResult:
-        """提交上传，创建最终文件。"""
+        """提交上传，创建最终文件。
+
+        :param rtype: 文件冲突策略；必须与预上传阶段保持一致。
+        """
         response = self._http.post(
             "/rest/2.0/xpan/file",
             params={"method": "create", "access_token": self.access_token},
@@ -190,6 +278,7 @@ class BaiduUploadApi:
                 "path": path,
                 "size": size,
                 "isdir": 0,
+                "rtype": str(rtype),
                 "uploadid": uploadid,
                 "block_list": json.dumps(list(md5s)),
             },
@@ -215,6 +304,7 @@ class BaiduUploadApi:
         uploadid: str = "",
         done_parts: Iterable[int] = (),
         block_size: int | None = None,
+        rtype: int = 0,
     ) -> UploadResult:
         """完成一次完整上传。
 
@@ -224,6 +314,7 @@ class BaiduUploadApi:
         :param on_part: 每个分片成功后回调，参数为该分片序号。
         :param uploadid: 断点续传时复用的上传会话标识；为空则重新预上传。
         :param done_parts: 断点续传时已成功的分片序号，将被跳过。
+        :param rtype: 文件冲突策略；必须与预上传/创建文件两个阶段保持一致。
         """
         source = Path(local_path)
         size = source.stat().st_size
@@ -237,7 +328,7 @@ class BaiduUploadApi:
             needed = [i for i in range(len(md5s)) if i not in finished]
             skipped = len(md5s) - len(needed)
         else:
-            pre = self.precreate(remote_path, size, md5s)
+            pre = self.precreate(remote_path, size, md5s, rtype=rtype)
             session_id = pre.uploadid
             needed = pre.block_list
             skipped = len(md5s) - len(needed)
@@ -257,7 +348,7 @@ class BaiduUploadApi:
                 if on_part is not None:
                     on_part(index)
 
-        result = self.create_file(remote_path, size, md5s, session_id)
+        result = self.create_file(remote_path, size, md5s, session_id, rtype=rtype)
         result.uploaded_blocks = uploaded
         result.skipped_blocks = skipped
         return result
@@ -272,6 +363,7 @@ class BaiduUploadApi:
         progress: Callable[[int], None] | None = None,
         on_session: Callable[[str], None] | None = None,
         on_part: Callable[[int], None] | None = None,
+        rtype: int = 0,
     ) -> UploadResult:
         """从可回读流完成一次完整上传（内存缓冲、spool、逻辑流均可）。
 
@@ -281,12 +373,13 @@ class BaiduUploadApi:
         :param progress: 每上传一个分片后回调，参数为该分片字节数。
         :param on_session: 预上传完成后回调，参数为 ``uploadid``。
         :param on_part: 每个分片成功后回调，参数为该分片序号。
+        :param rtype: 文件冲突策略；必须与预上传/创建文件两个阶段保持一致。
         """
         chunk = block_size or self.block_size
         _rewind(source)
         md5s = self.collect_block_md5s(source, block_size=chunk)
 
-        pre = self.precreate(remote_path, size, md5s)
+        pre = self.precreate(remote_path, size, md5s, rtype=rtype)
         needed = {int(i) for i in pre.block_list}
         if on_session is not None:
             on_session(pre.uploadid)
@@ -307,7 +400,7 @@ class BaiduUploadApi:
                     on_part(index)
             index += 1
 
-        result = self.create_file(remote_path, size, md5s, pre.uploadid)
+        result = self.create_file(remote_path, size, md5s, pre.uploadid, rtype=rtype)
         result.uploaded_blocks = uploaded
         result.skipped_blocks = len(md5s) - uploaded
         return result

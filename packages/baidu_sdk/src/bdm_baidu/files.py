@@ -243,7 +243,8 @@ class BaiduFileApi:
         levels = _mkdir_chain(path)
         if not parents:
             levels = levels[-1:]
-        for level in levels[:-1]:
+        skip_prefix_levels = _known_app_root_levels(levels)
+        for level in levels[skip_prefix_levels:-1]:
             if not self._dir_exists(level):
                 self._create_dir(level, exist_ok=True)
         if exist_ok:
@@ -340,6 +341,18 @@ def _mkdir_chain(path: str) -> list[str]:
         raise ValueError("目录路径不能为空")
     parts = [p for p in trimmed.split("/") if p]
     return ["/" + "/".join(parts[: i + 1]) for i in range(len(parts))]
+
+
+def _known_app_root_levels(levels: list[str]) -> int:
+    """返回应跳过探测的应用根层级数。
+
+    百度应用目录授权下，``/apps`` 与 ``/apps/<appname>`` 是既有授权根。
+    对这些层级做存在性探测会触发对 ``/apps`` 的列表请求，部分环境中该请求
+    不稳定或不在实际需要的访问范围内。目录创建只需从应用根以下继续即可。
+    """
+    if len(levels) >= 2 and levels[0] == "/apps":
+        return 2
+    return 0
 
 
 def _operation_result(entry: Mapping[str, Any]) -> OperationResult:

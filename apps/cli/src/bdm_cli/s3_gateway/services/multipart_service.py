@@ -111,7 +111,7 @@ def complete(
     try:
         ensure_parent_dir(state.baidu, target)
         state.baidu.execute(
-            lambda client: client.upload.upload_stream(stream, target, stream.size)
+            lambda client: client.upload.upload_stream(stream, target, stream.size, rtype=3)
         )
     finally:
         stream.close()
