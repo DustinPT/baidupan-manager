@@ -1,6 +1,6 @@
 [project]
 name = "bdm-cli"
-version = "0.2.1"
+version = "0.2.2"
 description = "百度网盘管理 CLI（数据面客户端）"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -12,8 +12,8 @@ dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
     "python-multipart>=0.0.12",
-    "bdm-core==0.2.1",
-    "bdm-baidu==0.2.1",
+    "bdm-core==0.2.2",
+    "bdm-baidu==0.2.2",
 ]
 
 [tool.uv.sources]
