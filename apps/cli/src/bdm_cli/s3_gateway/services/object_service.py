@@ -17,12 +17,12 @@ import base64
 import binascii
 from collections.abc import Iterable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypedDict
 
-from bdm_baidu.errors import BaiduApiError
 from bdm_baidu.client import BaiduPanClient
 from bdm_baidu.download import DownloadInfo
-from bdm_cli.s3_gateway.deps import BaiduProvider, GatewayState
+from bdm_baidu.errors import BaiduApiError
+from bdm_cli.s3_gateway.deps import GatewayState
 from bdm_cli.s3_gateway.errors import S3Error, to_s3_error
 from bdm_cli.s3_gateway.storage import AdaptiveBuffer
 from bdm_core.errors import ApiCode, BdmError
@@ -152,7 +152,7 @@ def stream_object(
 ) -> Iterable[bytes]:
     """边读边转发百度下载响应体，避免整对象驻留内存。"""
     if info.size == 0 and not info.dlink:
-        return ()
+        return
     manager = state.baidu.execute(
         lambda client: client.download.open_stream(info, offset=offset, length=length)
     )
@@ -203,9 +203,16 @@ def delete_object(state: GatewayState, *, root_path: str, key: str) -> None:
             raise _object_error(exc, key) from exc
 
 
+class DeleteResult(TypedDict):
+    """``DeleteObjects`` 结果：成功删除的 key 与逐条错误明细。"""
+
+    deleted: list[str]
+    errors: list[dict[str, str]]
+
+
 def delete_objects(
     state: GatewayState, *, root_path: str, keys: Iterable[str]
-) -> dict[str, list[dict[str, str]] | list[str]]:
+) -> DeleteResult:
     """批量删除对象，返回符合 ``DeleteObjects`` 语义的结果。"""
     key_list = [key for key in keys if key]
     if not key_list:

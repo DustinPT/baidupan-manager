@@ -664,7 +664,8 @@ def _list_state(tmp_path: Path) -> GatewayState:
 def test_list_objects_recursive_returns_all_keys(tmp_path: Path) -> None:
     state = _list_state(tmp_path)
     result = object_service.list_objects(state, root_path=ROOT_PATH)
-    assert [item["key"] for item in result["contents"]] == ["a.txt", "dir/", "dir/b.txt", "dir/c.txt"]
+    keys = [item["key"] for item in result["contents"]]
+    assert keys == ["a.txt", "dir/", "dir/b.txt", "dir/c.txt"]
     assert result["common_prefixes"] == []
     assert result["is_truncated"] is False
 

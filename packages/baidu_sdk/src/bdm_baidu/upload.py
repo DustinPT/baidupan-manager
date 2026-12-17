@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, TypeVar
+from typing import Protocol
 
 from bdm_baidu.errors import BaiduApiError
 from bdm_baidu.http import PAN_HOST, BaiduHttp, parse_json, raise_for_errno
@@ -46,7 +46,6 @@ RETRYABLE_BAIDU_ERRNO_DELAYS: dict[int, tuple[float, ...]] = {
 }
 
 logger = get_logger("bdm_baidu.upload")
-T = TypeVar("T")
 
 
 class RewindableStream(Protocol):
@@ -80,7 +79,7 @@ def _retryable_baidu_delay(exc: BaiduApiError) -> tuple[float, ...]:
     return RETRYABLE_BAIDU_ERRNO_DELAYS.get(exc.errno, ())
 
 
-def _call_with_baidu_backoff(operation: str, func: Callable[[], T]) -> T:
+def _call_with_baidu_backoff[T](operation: str, func: Callable[[], T]) -> T:
     """按百度业务错误码执行长退避重试。"""
     attempt = 0
     while True:
@@ -92,7 +91,8 @@ def _call_with_baidu_backoff(operation: str, func: Callable[[], T]) -> T:
                 raise
             delay = delays[attempt]
             logger.warning(
-                "百度上传接口将按错误码退避重试（第 %d/%d 次） operation=%s errno=%s reason=%s delay=%.1fs",
+                "百度上传接口将按错误码退避重试（第 %d/%d 次）"
+                " operation=%s errno=%s reason=%s delay=%.1fs",
                 attempt + 1,
                 len(delays),
                 operation,

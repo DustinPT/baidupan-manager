@@ -24,8 +24,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response, StreamingResponse
 
 from bdm_cli.s3_gateway.auth import authenticate
-from bdm_cli.s3_gateway.errors import S3Error
 from bdm_cli.s3_gateway.deps import get_state, read_body_into
+from bdm_cli.s3_gateway.errors import S3Error
 from bdm_cli.s3_gateway.services import multipart_service, object_service
 from bdm_cli.s3_gateway.services.xml_response import (
     delete_objects_xml,
