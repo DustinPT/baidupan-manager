@@ -77,18 +77,10 @@ def put_object(
     :return: 含 ``etag``、``size``、``path`` 的结果字典。
     """
     target = object_path(root_path, key)
-    ensure_parent_dir(state.baidu, target)
     result = state.baidu.execute(
         lambda client: client.upload.upload_stream(buffer, target, size, rtype=3)
     )
     return {"etag": etag, "size": size, "path": result.path}
-
-
-def ensure_parent_dir(baidu: BaiduProvider, path: str) -> None:
-    """确保目标路径的父目录存在（逐级创建，已存在层级自动跳过）。"""
-    parent = parent_path(path)
-    if parent and parent != "/":
-        baidu.execute(lambda client: client.files.mkdir(parent, exist_ok=True))
 
 
 # --------------------------------------------------------------------------

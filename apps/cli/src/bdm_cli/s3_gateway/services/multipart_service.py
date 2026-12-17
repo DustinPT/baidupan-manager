@@ -21,7 +21,7 @@ from typing import Any, cast
 
 from bdm_cli.s3_gateway.deps import GatewayState, MultipartPartState, MultipartUploadState
 from bdm_cli.s3_gateway.errors import S3Error
-from bdm_cli.s3_gateway.services.object_service import ensure_parent_dir, object_path
+from bdm_cli.s3_gateway.services.object_service import object_path
 from bdm_cli.s3_gateway.storage import AdaptiveBuffer, ConcatStream
 from bdm_core.timeutil import utcnow
 
@@ -109,7 +109,6 @@ def complete(
 
     stream = ConcatStream(buffers)
     try:
-        ensure_parent_dir(state.baidu, target)
         state.baidu.execute(
             lambda client: client.upload.upload_stream(stream, target, stream.size, rtype=3)
         )

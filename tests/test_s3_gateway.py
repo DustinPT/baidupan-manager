@@ -728,7 +728,7 @@ def test_put_object_uploads_to_mapped_path(gateway: _Gateway) -> None:
     assert upload["path"] == f"{ROOT_PATH}/dir/obj.txt"
     assert upload["data"] == payload
     assert upload["rtype"] == 3
-    assert gateway.baidu.mkdirs == [f"{ROOT_PATH}/dir"]
+    assert gateway.baidu.mkdirs == []
 
 
 def test_get_object_full_and_range(gateway: _Gateway) -> None:
