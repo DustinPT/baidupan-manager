@@ -25,6 +25,7 @@ ERRNO_MAP: dict[int, tuple[ApiCode, str]] = {
     -14: (ApiCode.FORBIDDEN, "批量操作数量超限"),
     111: (ApiCode.UNAUTHENTICATED, "Access Token 已失效"),
     -2: (ApiCode.UNAUTHENTICATED, "Access Token 无效"),
+    20012: (ApiCode.RATE_LIMITED, "超过接口频率或次数限制"),
     31066: (ApiCode.PARAMETER_ERROR, "请求参数错误"),
     31064: (ApiCode.PARAMETER_ERROR, "请求参数错误"),
     31023: (ApiCode.PARAMETER_ERROR, "请求参数错误"),

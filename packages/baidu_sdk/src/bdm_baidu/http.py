@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+import time
 from typing import Any
 
 import httpx
@@ -20,6 +21,9 @@ from bdm_core.logging import get_logger, redact_url
 logger = get_logger("bdm_baidu.http")
 
 DEFAULT_TIMEOUT = 30.0
+DEFAULT_MAX_RETRIES = 2
+RETRYABLE_STATUS_CODES = frozenset({500, 502, 503, 504})
+RETRY_BACKOFF_BASE_SECONDS = 0.3
 # 百度网盘 PCS/PAN 接口主机
 PAN_HOST = "https://pan.baidu.com"
 # 百度开放平台 OAuth 主机
@@ -36,9 +40,11 @@ class BaiduHttp:
         timeout: float = DEFAULT_TIMEOUT,
         client: httpx.Client | None = None,
         headers: dict[str, str] | None = None,
+        max_retries: int = DEFAULT_MAX_RETRIES,
     ) -> None:
         """:param client: 可注入的 httpx 客户端，便于测试与连接复用。"""
         self.base_url = base_url.rstrip("/")
+        self.max_retries = max(0, int(max_retries))
         default_headers = {"User-Agent": "bdm/0.1.0"}
         if headers:
             default_headers.update(headers)
@@ -52,10 +58,22 @@ class BaiduHttp:
         """发送请求并返回响应，网络异常统一转换为业务错误。"""
         full_url = url if url.startswith("http") else f"{self.base_url}{url}"
         self._log(method, full_url, kwargs.get("params"))
-        try:
-            return self._client.request(method, full_url, **kwargs)
-        except httpx.HTTPError as exc:
-            raise BdmError(ApiCode.UPSTREAM_ERROR, "无法连接百度服务，请稍后重试") from exc
+        for attempt in range(self.max_retries + 1):
+            try:
+                response = self._client.request(method, full_url, **kwargs)
+            except httpx.HTTPError as exc:
+                if attempt < self.max_retries:
+                    self._log_retry(method, full_url, attempt, f"{type(exc).__name__}: {exc}")
+                    time.sleep(_retry_delay_seconds(attempt))
+                    continue
+                raise BdmError(ApiCode.UPSTREAM_ERROR, "无法连接百度服务，请稍后重试") from exc
+            if response.status_code in RETRYABLE_STATUS_CODES and attempt < self.max_retries:
+                self._log_retry(method, full_url, attempt, f"HTTP {response.status_code}")
+                response.close()
+                time.sleep(_retry_delay_seconds(attempt))
+                continue
+            return response
+        raise BdmError(ApiCode.UPSTREAM_ERROR, "无法连接百度服务，请稍后重试")
 
     def _log(self, method: str, url: str, params: dict[str, Any] | None) -> None:
         """输出脱敏后的请求日志。"""
@@ -63,6 +81,17 @@ class BaiduHttp:
         if params:
             target = target.copy_merge_params(params)
         logger.debug("百度请求 %s %s", method, redact_url(str(target)))
+
+    def _log_retry(self, method: str, url: str, attempt: int, reason: str) -> None:
+        """输出单次百度请求重试日志。"""
+        logger.warning(
+            "百度请求将重试（第 %d/%d 次） %s %s，原因：%s",
+            attempt + 1,
+            self.max_retries,
+            method,
+            redact_url(url),
+            reason,
+        )
 
     def get(self, url: str, **kwargs: Any) -> httpx.Response:
         """发送 GET 请求。"""
@@ -112,6 +141,11 @@ def parse_json(response: httpx.Response, *, context: str = "百度接口") -> di
     if not isinstance(payload, dict):
         raise BdmError(ApiCode.UPSTREAM_ERROR, f"{context}返回内容格式异常")
     return payload
+
+
+def _retry_delay_seconds(attempt: int) -> float:
+    """返回第 ``attempt`` 次重试前的退避时间。"""
+    return RETRY_BACKOFF_BASE_SECONDS * (2**attempt)
 
 
 def raise_for_errno(payload: dict[str, Any], *, context: str = "百度接口") -> None:

@@ -100,6 +100,44 @@ def test_precreate_defaults_to_all_blocks_when_absent() -> None:
     assert api.precreate("/a", 10, ["m0", "m1", "m2"]).block_list == [0, 1, 2]
 
 
+def test_baidu_http_retries_transport_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts = 0
+
+    def pan(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise httpx.ConnectError("temporary upstream failure", request=request)
+        return httpx.Response(200, json={"errno": 0})
+
+    monkeypatch.setattr("bdm_baidu.http.time.sleep", lambda _seconds: None)
+    http = BaiduHttp(base_url=PAN_HOST, client=httpx.Client(transport=httpx.MockTransport(pan)))
+
+    response = http.post("/rest/2.0/xpan/file", params={"method": "precreate"})
+
+    assert response.status_code == 200
+    assert attempts == 3
+
+
+def test_baidu_http_retries_retryable_5xx(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts = 0
+
+    def pan(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            return httpx.Response(503, json={"error_msg": "busy"})
+        return httpx.Response(200, json={"errno": 0, "uploadid": "up-1", "block_list": [0]})
+
+    monkeypatch.setattr("bdm_baidu.http.time.sleep", lambda _seconds: None)
+    api = _upload_api(pan, lambda _r: httpx.Response(200, json={"errno": 0, "md5": "x"}))
+
+    result = api.precreate("/dst/a.bin", 5, ["m0"], rtype=3)
+
+    assert result.uploadid == "up-1"
+    assert attempts == 3
+
+
 def test_upload_slice_sends_partseq_and_returns_md5() -> None:
     seen: dict[str, Any] = {}
 
@@ -175,7 +213,12 @@ def test_upload_once_stream_falls_back_to_next_host_on_503() -> None:
         filename="a.bin",
     )
 
-    assert seen_hosts[:2] == ["c.pcs.baidu.com", "c3.pcs.baidu.com"]
+    assert seen_hosts[:4] == [
+        "c.pcs.baidu.com",
+        "c.pcs.baidu.com",
+        "c.pcs.baidu.com",
+        "c3.pcs.baidu.com",
+    ]
     assert result.fsid == 8
     assert result.md5 == "n"
 
@@ -243,6 +286,102 @@ def test_upload_stream_passes_overwrite_rtype() -> None:
 
     assert seen == {"precreate": "3", "create": "3"}
     assert result.fsid == 88
+
+
+def test_upload_stream_recovers_when_precreate_temporarily_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = 0
+
+    def pan(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        method = dict(request.url.params)["method"]
+        if method == "precreate":
+            attempts += 1
+            if attempts == 1:
+                raise httpx.ReadTimeout("temporary timeout", request=request)
+            return httpx.Response(200, json={"errno": 0, "uploadid": "up-1", "block_list": [0]})
+        return httpx.Response(200, json={"errno": 0, "path": "/dst/a.bin", "fsid": 88, "size": 5})
+
+    monkeypatch.setattr("bdm_baidu.http.time.sleep", lambda _seconds: None)
+    api = _upload_api(pan, lambda _r: httpx.Response(200, json={"errno": 0, "md5": "x"}))
+    from io import BytesIO
+
+    result = api.upload_stream(BytesIO(b"hello"), "/dst/a.bin", 5, rtype=3)
+
+    assert attempts == 2
+    assert result.fsid == 88
+
+
+def test_precreate_applies_longer_backoff_for_rate_limited_errnos(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = 0
+    sleeps: list[float] = []
+
+    def pan(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            return httpx.Response(200, json={"errno": 31034, "errmsg": "too fast"})
+        return httpx.Response(200, json={"errno": 0, "uploadid": "up-1", "block_list": [0]})
+
+    monkeypatch.setattr("bdm_baidu.http.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("bdm_baidu.upload.time.sleep", lambda seconds: sleeps.append(seconds))
+    api = _upload_api(pan, lambda _r: httpx.Response(200, json={"errno": 0, "md5": "x"}))
+
+    result = api.precreate("/dst/a.bin", 5, ["m0"], rtype=3)
+
+    assert result.uploadid == "up-1"
+    assert attempts == 3
+    assert sleeps == [2.0, 5.0]
+
+
+def test_precreate_applies_longer_backoff_for_errno_20012(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = 0
+    sleeps: list[float] = []
+
+    def pan(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 4:
+            return httpx.Response(200, json={"errno": 20012, "errmsg": "rate limited"})
+        return httpx.Response(200, json={"errno": 0, "uploadid": "up-1", "block_list": [0]})
+
+    monkeypatch.setattr("bdm_baidu.http.time.sleep", lambda _seconds: None)
+    monkeypatch.setattr("bdm_baidu.upload.time.sleep", lambda seconds: sleeps.append(seconds))
+    api = _upload_api(pan, lambda _r: httpx.Response(200, json={"errno": 0, "md5": "x"}))
+
+    result = api.precreate("/dst/a.bin", 5, ["m0"], rtype=3)
+
+    assert result.uploadid == "up-1"
+    assert attempts == 4
+    assert sleeps == [2.0, 5.0, 10.0]
+
+
+def test_upload_slice_applies_longer_backoff_for_system_busy_errno(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = 0
+    sleeps: list[float] = []
+
+    def pcs(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            return httpx.Response(200, json={"errno": 20033, "errmsg": "system busy"})
+        return httpx.Response(200, json={"errno": 0, "md5": "slice-md5"})
+
+    monkeypatch.setattr("bdm_baidu.upload.time.sleep", lambda seconds: sleeps.append(seconds))
+    api = _upload_api(lambda _r: httpx.Response(200, json={}), pcs)
+
+    digest = api.upload_slice("/dst/a.bin", "up-1", 0, b"BLOCK")
+
+    assert digest == "slice-md5"
+    assert attempts == 3
+    assert sleeps == [3.0, 6.0]
 
 
 def test_upload_resume_skips_done_parts(tmp_path: Path) -> None:

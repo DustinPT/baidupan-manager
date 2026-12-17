@@ -13,13 +13,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, TypeVar
 
+from bdm_baidu.errors import BaiduApiError
 from bdm_baidu.http import PAN_HOST, BaiduHttp, parse_json, raise_for_errno
 from bdm_core.errors import ApiCode, BdmError
+from bdm_core.logging import get_logger
 
 # 默认上传分片大小（百度普通用户上限 4 MB）
 DEFAULT_BLOCK_SIZE = 4 * 1024 * 1024
@@ -34,6 +37,16 @@ SINGLE_UPLOAD_HOSTS = (
     "https://panup.pcs.baidu.com",
     PCS_HOST,
 )
+RETRYABLE_BAIDU_ERRNO_DELAYS: dict[int, tuple[float, ...]] = {
+    -1: (2.0, 4.0),
+    2: (2.0, 4.0),
+    20012: (2.0, 5.0, 10.0),
+    31034: (2.0, 5.0, 10.0),
+    20033: (3.0, 6.0, 12.0),
+}
+
+logger = get_logger("bdm_baidu.upload")
+T = TypeVar("T")
 
 
 class RewindableStream(Protocol):
@@ -60,6 +73,35 @@ def _rewind(source: RewindableStream) -> None:
 def _upload_url(host: str) -> str:
     """构造上传接口完整 URL。"""
     return f"{host.rstrip('/')}/rest/2.0/pcs/file"
+
+
+def _retryable_baidu_delay(exc: BaiduApiError) -> tuple[float, ...]:
+    """返回百度业务错误对应的退避序列。"""
+    return RETRYABLE_BAIDU_ERRNO_DELAYS.get(exc.errno, ())
+
+
+def _call_with_baidu_backoff(operation: str, func: Callable[[], T]) -> T:
+    """按百度业务错误码执行长退避重试。"""
+    attempt = 0
+    while True:
+        try:
+            return func()
+        except BaiduApiError as exc:
+            delays = _retryable_baidu_delay(exc)
+            if attempt >= len(delays):
+                raise
+            delay = delays[attempt]
+            logger.warning(
+                "百度上传接口将按错误码退避重试（第 %d/%d 次） operation=%s errno=%s reason=%s delay=%.1fs",
+                attempt + 1,
+                len(delays),
+                operation,
+                exc.errno,
+                exc,
+                delay,
+            )
+            time.sleep(delay)
+            attempt += 1
 
 
 @dataclass(slots=True)
@@ -217,6 +259,14 @@ class BaiduUploadApi:
 
         :param rtype: 文件冲突策略；0 失败，1 重命名，2 按内容差异重命名，3 覆盖。
         """
+        return _call_with_baidu_backoff(
+            "precreate",
+            lambda: self._precreate_once(path, size, md5s, rtype=rtype),
+        )
+
+    def _precreate_once(
+        self, path: str, size: int, md5s: Sequence[str], *, rtype: int = 0
+    ) -> PrecreateResult:
         response = self._http.post(
             "/rest/2.0/xpan/file",
             params={"method": "precreate", "access_token": self.access_token},
@@ -242,6 +292,12 @@ class BaiduUploadApi:
 
     def upload_slice(self, path: str, uploadid: str, partseq: int, data: bytes) -> str:
         """上传单个分片，返回百度回传的分片 MD5。"""
+        return _call_with_baidu_backoff(
+            f"superfile2[{partseq}]",
+            lambda: self._upload_slice_once(path, uploadid, partseq, data),
+        )
+
+    def _upload_slice_once(self, path: str, uploadid: str, partseq: int, data: bytes) -> str:
         response = self._pcs.post(
             "/rest/2.0/pcs/superfile2",
             params={
@@ -271,6 +327,20 @@ class BaiduUploadApi:
 
         :param rtype: 文件冲突策略；必须与预上传阶段保持一致。
         """
+        return _call_with_baidu_backoff(
+            "create",
+            lambda: self._create_file_once(path, size, md5s, uploadid, rtype=rtype),
+        )
+
+    def _create_file_once(
+        self,
+        path: str,
+        size: int,
+        md5s: Sequence[str],
+        uploadid: str,
+        *,
+        rtype: int = 0,
+    ) -> UploadResult:
         response = self._http.post(
             "/rest/2.0/xpan/file",
             params={"method": "create", "access_token": self.access_token},
