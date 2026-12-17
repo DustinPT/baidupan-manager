@@ -103,6 +103,66 @@ def test_iter_dir_paginates_until_short_page(monkeypatch: pytest.MonkeyPatch) ->
     assert starts == [0, 2, 4]
 
 
+def test_list_all_parses_entries_and_cursor() -> None:
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(dict(request.url.params))
+        return httpx.Response(
+            200,
+            json={
+                "errno": 0,
+                "has_more": 1,
+                "cursor": 23,
+                "list": [_entry(41, "deep.txt", size=7)],
+            },
+        )
+
+    items, has_more, cursor = _files_api(handler).list_all("/apps/demo", start=11, recursion=True)
+
+    assert [item.filename for item in items] == ["deep.txt"]
+    assert has_more is True
+    assert cursor == 23
+    assert seen["method"] == "listall"
+    assert seen["path"] == "/apps/demo"
+    assert seen["start"] == "11"
+    assert seen["recursion"] == "1"
+
+
+def test_iter_all_uses_cursor_pagination(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(files_module, "MAX_PAGE_SIZE", 2)
+    starts: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        start = int(request.url.params.get("start", "0"))
+        starts.append(start)
+        if start == 0:
+            return httpx.Response(
+                200,
+                json={
+                    "errno": 0,
+                    "has_more": 1,
+                    "cursor": 5,
+                    "list": [_entry(50, "f0"), _entry(51, "f1")],
+                },
+            )
+        assert start == 5
+        return httpx.Response(
+            200,
+            json={
+                "errno": 0,
+                "has_more": 0,
+                "cursor": 0,
+                "list": [_entry(52, "f2")],
+            },
+        )
+
+    names = [item.filename for item in _files_api(handler).iter_all("/apps/demo")]
+
+    assert names == ["f0", "f1", "f2"]
+    assert starts == [0, 5]
+
+
 def test_search_passes_keyword_category_and_page() -> None:
     seen: dict[str, str] = {}
 

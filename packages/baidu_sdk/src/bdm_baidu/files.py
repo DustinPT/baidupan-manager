@@ -165,6 +165,65 @@ class BaiduFileApi:
                 break
             start += MAX_PAGE_SIZE
 
+    def list_all(
+        self,
+        path: str,
+        *,
+        order: str = "name",
+        desc: bool = False,
+        start: int = 0,
+        limit: int = MAX_PAGE_SIZE,
+        recursion: bool = True,
+    ) -> tuple[list[BaiduFile], bool, int]:
+        """调用 ``listall`` 获取文件列表，并返回分页信息。"""
+        if order not in ORDER_FIELDS:
+            raise ValueError(f"不支持的排序字段：{order}")
+        response = self._http.get(
+            "/rest/2.0/xpan/multimedia",
+            params={
+                "method": "listall",
+                "access_token": self.access_token,
+                "path": path,
+                "order": order,
+                "desc": 1 if desc else 0,
+                "start": start,
+                "limit": limit,
+                "web": 1,
+                "recursion": 1 if recursion else 0,
+            },
+        )
+        payload = parse_json(response, context="百度递归文件列表接口")
+        raise_for_errno(payload, context="listall")
+        return (
+            [BaiduFile.from_entry(entry) for entry in payload.get("list") or []],
+            int(payload.get("has_more") or 0) == 1,
+            int(payload.get("cursor") or 0),
+        )
+
+    def iter_all(
+        self,
+        path: str,
+        *,
+        order: str = "name",
+        desc: bool = False,
+        recursion: bool = True,
+    ) -> Iterator[BaiduFile]:
+        """按 ``listall`` 的 ``cursor`` 规则分页迭代文件列表。"""
+        start = 0
+        while True:
+            page, has_more, cursor = self.list_all(
+                path,
+                order=order,
+                desc=desc,
+                start=start,
+                limit=MAX_PAGE_SIZE,
+                recursion=recursion,
+            )
+            yield from page
+            if not has_more:
+                break
+            start = cursor
+
     # ---------- 搜索与详情 ----------
     def search(
         self,

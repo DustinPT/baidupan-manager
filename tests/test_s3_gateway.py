@@ -34,7 +34,7 @@ from bdm_cli.s3_gateway.deps import GatewayState
 from bdm_cli.s3_gateway.errors import S3Error, to_s3_error
 from bdm_cli.s3_gateway.services import multipart_service, object_service
 from bdm_cli.s3_gateway.services.object_service import object_path, parent_path, parse_range
-from bdm_cli.s3_gateway.services.xml_response import parse_complete_request
+from bdm_cli.s3_gateway.services.xml_response import parse_complete_request, parse_delete_request
 from bdm_cli.s3_gateway.storage import AdaptiveBuffer, ConcatStream
 from bdm_core.errors import ApiCode, BdmError
 from bdm_core.timeutil import utcnow
@@ -237,10 +237,19 @@ class _FakeFiles:
     def delete(self, paths: Any) -> list[OperationResult]:
         results = []
         for path in paths:
-            if path in self._pan.entries:
-                self._pan.entries.pop(path, None)
-                self._pan.blobs.pop(path, None)
-                self._pan.deleted.append(path)
+            normalized = path.rstrip("/") or "/"
+            if normalized in self._pan.entries or normalized in self._pan.dirs():
+                removed = [
+                    entry_path
+                    for entry_path in list(self._pan.entries)
+                    if entry_path == normalized or entry_path.startswith(f"{normalized}/")
+                ]
+                for entry_path in removed:
+                    self._pan.entries.pop(entry_path, None)
+                    self._pan.blobs.pop(entry_path, None)
+                    self._pan.deleted.append(entry_path)
+                if not removed:
+                    self._pan.deleted.append(normalized)
                 results.append(OperationResult(path=path, errno=0))
             else:
                 results.append(OperationResult(path=path, errno=-9))
@@ -269,6 +278,16 @@ class _FakeFiles:
 
     def iter_dir(self, path: str = "/", **kwargs: Any) -> Iterator[BaiduFile]:
         yield from self.list_dir(path, **kwargs)
+
+    def iter_all(self, path: str, **kwargs: Any) -> Iterator[BaiduFile]:
+        pending = [path]
+        while pending:
+            current = pending.pop(0)
+            page = self.list_dir(current)
+            yield from page
+            for entry in page:
+                if entry.isdir and entry.path:
+                    pending.append(entry.path)
 
 
 class _FakeUpload:
@@ -576,6 +595,23 @@ def test_parse_complete_request_rejects_malformed_xml() -> None:
     assert excinfo.value.code == "MalformedXML"
 
 
+def test_parse_delete_request_reads_keys_and_quiet_flag() -> None:
+    body = (
+        b"<Delete>"
+        b"<Quiet>true</Quiet>"
+        b"<Object><Key>a.txt</Key></Object>"
+        b"<Object><Key>dir/b.txt</Key></Object>"
+        b"</Delete>"
+    )
+    assert parse_delete_request(body) == (["a.txt", "dir/b.txt"], True)
+
+
+def test_parse_delete_request_rejects_malformed_xml() -> None:
+    with pytest.raises(S3Error) as excinfo:
+        parse_delete_request(b"<Delete><Object>")
+    assert excinfo.value.code == "MalformedXML"
+
+
 def test_composite_etag_uses_part_count() -> None:
     etags = [hashlib.md5(b"aa").hexdigest(), hashlib.md5(b"bb").hexdigest()]
     digest = hashlib.md5(bytes.fromhex(etags[0]) + bytes.fromhex(etags[1])).hexdigest()
@@ -628,15 +664,57 @@ def _list_state(tmp_path: Path) -> GatewayState:
 def test_list_objects_recursive_returns_all_keys(tmp_path: Path) -> None:
     state = _list_state(tmp_path)
     result = object_service.list_objects(state, root_path=ROOT_PATH)
-    assert [item["key"] for item in result["contents"]] == ["a.txt", "dir/b.txt", "dir/c.txt"]
+    assert [item["key"] for item in result["contents"]] == ["a.txt", "dir/", "dir/b.txt", "dir/c.txt"]
     assert result["common_prefixes"] == []
     assert result["is_truncated"] is False
+
+
+def test_list_objects_recursive_prefers_listall(tmp_path: Path) -> None:
+    class _ListAllFiles(_FakeFiles):
+        def iter_all(self, path: str, **kwargs: Any) -> Iterator[BaiduFile]:
+            assert path == ROOT_PATH
+            assert kwargs.get("recursion") is True
+            yield BaiduFile(fsid=9, filename="nested", path=f"{ROOT_PATH}/nested", isdir=True)
+            yield BaiduFile(fsid=1, filename="top.txt", path=f"{ROOT_PATH}/top.txt", isdir=False)
+            yield BaiduFile(
+                fsid=2,
+                filename="deep.txt",
+                path=f"{ROOT_PATH}/nested/deep.txt",
+                isdir=False,
+            )
+
+        def list_dir(self, path: str = "/", **kwargs: Any) -> list[BaiduFile]:
+            raise AssertionError("递归列举命中 listall 成功路径时不应回退到 list_dir")
+
+    baidu = _FakeBaidu()
+    baidu.files = _ListAllFiles(baidu)
+    state = _state(tmp_path, baidu, _FakeControl())
+
+    result = object_service.list_objects(state, root_path=ROOT_PATH)
+
+    assert [item["key"] for item in result["contents"]] == ["nested/", "nested/deep.txt", "top.txt"]
+
+
+def test_list_objects_recursive_falls_back_to_walk_dir_on_rate_limit(tmp_path: Path) -> None:
+    class _RateLimitedListAllFiles(_FakeFiles):
+        def iter_all(self, path: str, **kwargs: Any) -> Iterator[BaiduFile]:
+            raise BaiduApiError(31034, "too fast")
+
+    baidu = _FakeBaidu()
+    baidu.files = _RateLimitedListAllFiles(baidu)
+    baidu.add_file(f"{ROOT_PATH}/top.txt", b"A")
+    baidu.add_file(f"{ROOT_PATH}/nested/deep.txt", b"B")
+    state = _state(tmp_path, baidu, _FakeControl())
+
+    result = object_service.list_objects(state, root_path=ROOT_PATH)
+
+    assert [item["key"] for item in result["contents"]] == ["nested/", "nested/deep.txt", "top.txt"]
 
 
 def test_list_objects_delimiter_groups_common_prefixes(tmp_path: Path) -> None:
     state = _list_state(tmp_path)
     result = object_service.list_objects(state, root_path=ROOT_PATH, delimiter="/")
-    assert [item["key"] for item in result["contents"]] == ["a.txt"]
+    assert [item["key"] for item in result["contents"]] == ["a.txt", "dir/"]
     assert result["common_prefixes"] == ["dir/"]
 
 
@@ -653,7 +731,7 @@ def test_list_objects_pagination_uses_continuation_token(tmp_path: Path) -> None
         max_keys=2,
         continuation_token=first["next_token"],
     )
-    assert [item["key"] for item in second["contents"]] == ["dir/b.txt", "dir/c.txt"]
+    assert [item["key"] for item in second["contents"]] == ["dir/", "dir/b.txt"]
 
 
 # --------------------------------------------------------------------------
@@ -759,8 +837,28 @@ def test_head_object_returns_metadata(gateway: _Gateway) -> None:
     assert resp.headers["Last-Modified"]
 
 
+def test_head_object_returns_directory_placeholder_metadata(gateway: _Gateway) -> None:
+    gateway.baidu.files.mkdir(f"{ROOT_PATH}/dir")
+
+    resp = gateway.client.request("HEAD", f"/{BUCKET}/dir/")
+
+    assert resp.status_code == 200
+    assert resp.headers["Content-Length"] == "0"
+    assert resp.headers["ETag"] == '"d41d8cd98f00b204e9800998ecf8427e"'
+
+
 def test_head_object_missing_key_returns_no_such_key(gateway: _Gateway) -> None:
     assert gateway.client.request("HEAD", f"/{BUCKET}/absent.txt").status_code == 404
+
+
+def test_get_object_returns_empty_body_for_directory_placeholder(gateway: _Gateway) -> None:
+    gateway.baidu.files.mkdir(f"{ROOT_PATH}/dir")
+
+    resp = gateway.client.request("GET", f"/{BUCKET}/dir/")
+
+    assert resp.status_code == 200
+    assert resp.content == b""
+    assert resp.headers["Content-Length"] == "0"
 
 
 def test_delete_object_is_idempotent(gateway: _Gateway) -> None:
@@ -770,6 +868,70 @@ def test_delete_object_is_idempotent(gateway: _Gateway) -> None:
     assert gateway.baidu.deleted == [f"{ROOT_PATH}/obj.txt"]
     # 再次删除不存在的对象仍视为成功
     assert gateway.client.request("DELETE", f"/{BUCKET}/obj.txt").status_code == 204
+
+
+def test_delete_object_accepts_directory_placeholder_key(gateway: _Gateway) -> None:
+    gateway.baidu.files.mkdir(f"{ROOT_PATH}/dir")
+    gateway.baidu.add_file(f"{ROOT_PATH}/dir/obj.txt", b"x")
+
+    resp = gateway.client.request("DELETE", f"/{BUCKET}/dir/")
+
+    assert resp.status_code == 204
+    assert f"{ROOT_PATH}/dir/obj.txt" in gateway.baidu.deleted
+
+
+def test_delete_objects_endpoint_deletes_multiple_keys(gateway: _Gateway) -> None:
+    gateway.baidu.add_file(f"{ROOT_PATH}/a.txt", b"A")
+    gateway.baidu.add_file(f"{ROOT_PATH}/dir/b.txt", b"B")
+    body = (
+        b"<Delete>"
+        b"<Object><Key>a.txt</Key></Object>"
+        b"<Object><Key>dir/</Key></Object>"
+        b"<Object><Key>dir/b.txt</Key></Object>"
+        b"<Object><Key>missing.txt</Key></Object>"
+        b"</Delete>"
+    )
+    payload_hash = hashlib.sha256(body).hexdigest()
+
+    resp = gateway.client.request(
+        "POST",
+        f"/{BUCKET}",
+        params=[("delete", "")],
+        body=body,
+        payload_hash=payload_hash,
+        extra={"x-amz-content-sha256": payload_hash},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert "<Deleted><Key>a.txt</Key></Deleted>" in resp.text
+    assert "<Deleted><Key>dir/</Key></Deleted>" in resp.text
+    assert "<Deleted><Key>dir/b.txt</Key></Deleted>" in resp.text
+    assert "<Deleted><Key>missing.txt</Key></Deleted>" in resp.text
+    assert gateway.baidu.deleted == [f"{ROOT_PATH}/a.txt", f"{ROOT_PATH}/dir/b.txt"]
+
+
+def test_delete_objects_endpoint_honors_quiet_flag(gateway: _Gateway) -> None:
+    gateway.baidu.add_file(f"{ROOT_PATH}/quiet.txt", b"x")
+    body = (
+        b"<Delete>"
+        b"<Quiet>true</Quiet>"
+        b"<Object><Key>quiet.txt</Key></Object>"
+        b"</Delete>"
+    )
+    payload_hash = hashlib.sha256(body).hexdigest()
+
+    resp = gateway.client.request(
+        "POST",
+        f"/{BUCKET}",
+        params=[("delete", "")],
+        body=body,
+        payload_hash=payload_hash,
+        extra={"x-amz-content-sha256": payload_hash},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert "<DeleteResult" in resp.text
+    assert "<Deleted>" not in resp.text
 
 
 def test_list_objects_v2_endpoint(gateway: _Gateway) -> None:

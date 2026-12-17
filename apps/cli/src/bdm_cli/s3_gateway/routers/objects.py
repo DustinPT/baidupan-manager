@@ -3,6 +3,7 @@
 覆盖：
 
 - ``ListObjectsV2``：``GET /{bucket}``
+- ``DeleteObjects``：``POST /{bucket}?delete``
 - ``HeadObject``：``HEAD /{bucket}/{key}``
 - ``GetObject``：``GET /{bucket}/{key}``（支持 ``Range``）
 - ``PutObject``：``PUT /{bucket}/{key}``
@@ -23,9 +24,15 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response, StreamingResponse
 
 from bdm_cli.s3_gateway.auth import authenticate
+from bdm_cli.s3_gateway.errors import S3Error
 from bdm_cli.s3_gateway.deps import get_state, read_body_into
 from bdm_cli.s3_gateway.services import multipart_service, object_service
-from bdm_cli.s3_gateway.services.xml_response import list_objects_xml, xml_response
+from bdm_cli.s3_gateway.services.xml_response import (
+    delete_objects_xml,
+    list_objects_xml,
+    parse_delete_request,
+    xml_response,
+)
 
 api = APIRouter()
 
@@ -63,6 +70,33 @@ def list_objects_v2(request: Request, bucket: str) -> Response:
         next_token=result["next_token"],
     )
     return xml_response(body)
+
+
+@api.post("/{bucket}", summary="DeleteObjects")
+@api.post("/{bucket}/", summary="DeleteObjects")
+async def delete_objects(request: Request, bucket: str) -> Response:
+    """批量删除对象，仅支持 ``?delete`` 语义。"""
+    if "delete" not in request.query_params:
+        raise S3Error("MethodNotAllowed", "不支持的 Bucket 级 POST 操作", status_code=405)
+    state = get_state(request)
+    auth = await run_in_threadpool(
+        authenticate, request, control=state.control, bucket=bucket
+    )
+    body = await request.body()
+    keys, quiet = parse_delete_request(body)
+    result = await run_in_threadpool(
+        object_service.delete_objects,
+        state,
+        root_path=auth.root_path,
+        keys=keys,
+    )
+    return xml_response(
+        delete_objects_xml(
+            deleted=result["deleted"],
+            errors=result["errors"],
+            quiet=quiet,
+        )
+    )
 
 
 @api.head("/{bucket}/{key:path}", summary="HeadObject")

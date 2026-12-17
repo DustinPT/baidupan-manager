@@ -138,6 +138,26 @@ def complete_multipart_xml(bucket: str, key: str, *, etag: str, location: str) -
     )
 
 
+def delete_objects_xml(
+    *, deleted: Sequence[str], errors: Sequence[dict[str, str]], quiet: bool
+) -> str:
+    """构造 ``DeleteObjects`` 响应。"""
+    body = ['<?xml version="1.0" encoding="UTF-8"?>\n', f'<DeleteResult xmlns="{S3_NAMESPACE}">']
+    if not quiet:
+        for key in deleted:
+            body.append(f"<Deleted><Key>{_escape(key)}</Key></Deleted>")
+    for item in errors:
+        body.append(
+            "<Error>"
+            f"<Key>{_escape(item.get('key', ''))}</Key>"
+            f"<Code>{_escape(item.get('code', 'InternalError'))}</Code>"
+            f"<Message>{_escape(item.get('message', '删除失败'))}</Message>"
+            "</Error>"
+        )
+    body.append("</DeleteResult>")
+    return "".join(body)
+
+
 def parse_complete_request(body: bytes) -> list[tuple[int, str]]:
     """解析 ``CompleteMultipartUpload`` 请求体，返回 ``(part_number, etag)`` 列表。"""
     if not body.strip():
@@ -165,6 +185,34 @@ def parse_complete_request(body: bytes) -> list[tuple[int, str]]:
         if number:
             parts.append((number, etag))
     return parts
+
+
+def parse_delete_request(body: bytes) -> tuple[list[str], bool]:
+    """解析 ``DeleteObjects`` 请求体，返回 ``(keys, quiet)``。"""
+    if not body.strip():
+        return [], False
+    try:
+        root = ElementTree.fromstring(body)
+    except ElementTree.ParseError as exc:
+        from bdm_cli.s3_gateway.errors import S3Error
+
+        raise S3Error("MalformedXML", "DeleteObjects 请求体无法解析", status_code=400) from exc
+
+    keys: list[str] = []
+    quiet = False
+    for element in root.iter():
+        name = _local_name(element.tag)
+        if name == "Object":
+            key = ""
+            for child in element:
+                if _local_name(child.tag) == "Key":
+                    key = child.text or ""
+                    break
+            if key:
+                keys.append(key)
+        elif name == "Quiet":
+            quiet = (element.text or "").strip().lower() == "true"
+    return keys, quiet
 
 
 def _local_name(tag: str) -> str:

@@ -19,15 +19,18 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any
 
+from bdm_baidu.errors import BaiduApiError
 from bdm_baidu.client import BaiduPanClient
 from bdm_baidu.download import DownloadInfo
 from bdm_cli.s3_gateway.deps import BaiduProvider, GatewayState
-from bdm_cli.s3_gateway.errors import S3Error
+from bdm_cli.s3_gateway.errors import S3Error, to_s3_error
 from bdm_cli.s3_gateway.storage import AdaptiveBuffer
 from bdm_core.errors import ApiCode, BdmError
 
 # ListObjectsV2 单页上限（与 S3 默认一致）
 DEFAULT_MAX_KEYS = 1000
+# 目录占位对象按 0 字节文件处理，ETag 固定为空内容 MD5
+DIR_PLACEHOLDER_ETAG = "d41d8cd98f00b204e9800998ecf8427e"
 # 流式转发下载响应体的分块大小（1 MB）
 STREAM_CHUNK_SIZE = 1024 * 1024
 
@@ -91,13 +94,20 @@ def head_object(state: GatewayState, *, root_path: str, key: str) -> dict[str, A
 
     :raises S3Error: 对象不存在或为目录时抛出 ``NoSuchKey``。
     """
-    target = object_path(root_path, key)
+    target = _target_path(root_path, key)
     try:
         entry = state.baidu.execute(lambda client: client.files.stat(target))
     except BdmError as exc:
         raise _object_error(exc, key) from exc
     if entry.isdir:
-        raise S3Error("NoSuchKey", f"对象不存在：{key}", status_code=404)
+        if not _is_dir_placeholder(key):
+            raise S3Error("NoSuchKey", f"对象不存在：{key}", status_code=404)
+        return {
+            "size": 0,
+            "etag": DIR_PLACEHOLDER_ETAG,
+            "mtime": entry.mtime,
+            "content_type": "application/octet-stream",
+        }
     return {
         "size": entry.size,
         "etag": entry.md5,
@@ -111,7 +121,21 @@ def get_object_info(state: GatewayState, *, root_path: str, key: str) -> Downloa
 
     :raises S3Error: 对象不存在时抛出 ``NoSuchKey``。
     """
-    target = object_path(root_path, key)
+    target = _target_path(root_path, key)
+    try:
+        entry = state.baidu.execute(lambda client: client.files.stat(target))
+    except BdmError as exc:
+        raise _object_error(exc, key) from exc
+    if entry.isdir:
+        if not _is_dir_placeholder(key):
+            raise S3Error("NoSuchKey", f"对象不存在：{key}", status_code=404)
+        return DownloadInfo(
+            fsid=entry.fsid,
+            path=entry.path or target,
+            size=0,
+            md5=DIR_PLACEHOLDER_ETAG,
+            dlink="",
+        )
     try:
         return state.baidu.execute(lambda client: client.download.resolve(path=target))
     except BdmError as exc:
@@ -127,6 +151,8 @@ def stream_object(
     chunk_size: int = STREAM_CHUNK_SIZE,
 ) -> Iterable[bytes]:
     """边读边转发百度下载响应体，避免整对象驻留内存。"""
+    if info.size == 0 and not info.dlink:
+        return ()
     manager = state.baidu.execute(
         lambda client: client.download.open_stream(info, offset=offset, length=length)
     )
@@ -169,12 +195,39 @@ def parse_range(header: str, size: int) -> tuple[int, int] | None:
 # --------------------------------------------------------------------------
 def delete_object(state: GatewayState, *, root_path: str, key: str) -> None:
     """删除对象；对象不存在时视为成功（S3 幂等语义）。"""
-    target = object_path(root_path, key)
+    target = _target_path(root_path, key)
     try:
         state.baidu.execute(lambda client: client.files.delete([target]))
     except BdmError as exc:
         if exc.code != ApiCode.NOT_FOUND:
             raise _object_error(exc, key) from exc
+
+
+def delete_objects(
+    state: GatewayState, *, root_path: str, keys: Iterable[str]
+) -> dict[str, list[dict[str, str]] | list[str]]:
+    """批量删除对象，返回符合 ``DeleteObjects`` 语义的结果。"""
+    key_list = [key for key in keys if key]
+    if not key_list:
+        return {"deleted": [], "errors": []}
+
+    targets = [_target_path(root_path, key) for key in key_list]
+    try:
+        results = state.baidu.execute(lambda client: client.files.delete(targets))
+    except BdmError as exc:
+        raise to_s3_error(exc) from exc
+
+    by_path = {result.path: result for result in results}
+    deleted: list[str] = []
+    errors: list[dict[str, str]] = []
+    for key, target in zip(key_list, targets, strict=False):
+        result = by_path.get(target)
+        if result is None or result.errno in (-11, -9, 0):
+            deleted.append(key)
+            continue
+        mapped = to_s3_error(BaiduApiError(result.errno, result.message or ""), resource=target)
+        errors.append({"key": key, "code": mapped.code, "message": mapped.message})
+    return {"deleted": deleted, "errors": errors}
 
 
 # --------------------------------------------------------------------------
@@ -198,7 +251,8 @@ def list_objects(
     directory = _list_directory(root_path, prefix)
     entries = _list_dir(state, directory, recursive=not delimiter)
 
-    items: dict[str, dict[str, Any]] = {}
+    contents_map: dict[str, dict[str, Any]] = {}
+    prefix_map: dict[str, dict[str, Any]] = {}
     for entry in entries:
         entry_path = _entry_path(entry, directory)
         key = _relative_key(root_path, entry_path)
@@ -207,21 +261,29 @@ def list_objects(
         if prefix and not key.startswith(prefix):
             continue
         remainder = key[len(prefix) :]
+        if entry.isdir:
+            contents_map[key] = _dir_object(key, mtime=entry.mtime)
+            if delimiter and delimiter in remainder:
+                index = remainder.index(delimiter)
+                common = prefix + remainder[: index + len(delimiter)]
+                prefix_map[common] = {"key": common, "prefix": True}
+            continue
         if delimiter and delimiter in remainder:
             index = remainder.index(delimiter)
             common = prefix + remainder[: index + len(delimiter)]
-            items[common] = {"key": common, "prefix": True}
+            prefix_map[common] = {"key": common, "prefix": True}
             continue
-        if entry.isdir:
-            continue
-        items[key] = {
+        contents_map[key] = {
             "key": key,
             "size": entry.size,
             "etag": entry.md5,
             "last_modified": _iso(entry.mtime),
         }
 
-    ordered = sorted(items.values(), key=lambda item: item["key"])
+    ordered = sorted(
+        [*contents_map.values(), *prefix_map.values()],
+        key=lambda item: (item["key"], 1 if item.get("prefix") else 0),
+    )
     marker = _decode_token(continuation_token) or (start_after or "")
     if marker:
         ordered = [item for item in ordered if item["key"] > marker]
@@ -259,6 +321,17 @@ def _list_directory(root_path: str, prefix: str) -> str:
     return parent_path(full)
 
 
+def _target_path(root_path: str, key: str) -> str:
+    """将对象 key 解析为百度路径，目录占位对象会去掉末尾斜杠。"""
+    clean_key = key[:-1] if _is_dir_placeholder(key) else key
+    return object_path(root_path, clean_key)
+
+
+def _is_dir_placeholder(key: str) -> bool:
+    """判断 key 是否表示目录占位对象。"""
+    return bool(key) and key.endswith("/")
+
+
 def _list_dir(state: GatewayState, directory: str, *, recursive: bool) -> list:
     """列出指定目录，目录不存在时返回空列表。"""
     try:
@@ -272,8 +345,27 @@ def _list_dir(state: GatewayState, directory: str, *, recursive: bool) -> list:
 def _collect(client: BaiduPanClient, directory: str, recursive: bool) -> list:
     """在单次百度会话内完整读取目录列表（避免惰性迭代跨越会话）。"""
     if recursive:
-        return list(client.files.iter_dir(directory, recursion=True))
+        try:
+            return list(client.files.iter_all(directory, recursion=True))
+        except BaiduApiError as exc:
+            if exc.code != ApiCode.RATE_LIMITED:
+                raise
+            return _walk_dir(client, directory)
     return client.files.list_dir(directory)
+
+
+def _walk_dir(client: BaiduPanClient, directory: str) -> list:
+    """逐层遍历目录，在 ``listall`` 命中频控时作为回退路径。"""
+    pending = [directory]
+    entries: list[Any] = []
+    while pending:
+        current = pending.pop(0)
+        page = client.files.list_dir(current)
+        entries.extend(page)
+        for entry in page:
+            if entry.isdir and entry.path:
+                pending.append(entry.path)
+    return entries
 
 
 def _entry_path(entry: Any, directory: str) -> str:
@@ -291,6 +383,16 @@ def _relative_key(root_path: str, path: str) -> str:
     if path.startswith(base + "/"):
         return path[len(base) + 1 :]
     return path.lstrip("/")
+
+
+def _dir_object(key: str, *, mtime: int) -> dict[str, Any]:
+    """将百度目录映射为 ``dir/`` 占位对象。"""
+    return {
+        "key": key,
+        "size": 0,
+        "etag": DIR_PLACEHOLDER_ETAG,
+        "last_modified": _iso(mtime),
+    }
 
 
 def _limit(max_keys: int) -> int:
