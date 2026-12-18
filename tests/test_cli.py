@@ -147,20 +147,31 @@ def test_store_file_permissions_are_restricted(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------
 def test_token_needs_refresh() -> None:
     assert token_needs_refresh(Credentials(server="s", api_key="k")) is True
+    now = int(time.time())
     far = Credentials(
         server="s",
         api_key="k",
         access_token="t",
-        access_token_expires_at=int(time.time()) + 3600,
+        access_token_expires_at=now + 3600,
+        updated_at=now,
     )
     assert token_needs_refresh(far) is False
     near = Credentials(
         server="s",
         api_key="k",
         access_token="t",
-        access_token_expires_at=int(time.time()) + 10,
+        access_token_expires_at=now + 10,
+        updated_at=now,
     )
     assert token_needs_refresh(near) is True
+    stale_cache = Credentials(
+        server="s",
+        api_key="k",
+        access_token="t",
+        access_token_expires_at=now + 3600,
+        updated_at=now - 400,
+    )
+    assert token_needs_refresh(stale_cache) is True
     no_expiry = Credentials(server="s", api_key="k", access_token="t", access_token_expires_at=0)
     assert token_needs_refresh(no_expiry) is True
 
