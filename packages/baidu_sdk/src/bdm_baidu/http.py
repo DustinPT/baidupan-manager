@@ -202,7 +202,7 @@ def raise_for_errno(payload: dict[str, Any], *, context: str = "百度接口") -
     if errno != 0:
         message = _errno_message(payload, context=context)
         request_id = str(payload.get("request_id") or "")
-        detail = {"context": context}
+        detail: dict[str, Any] = {"context": context}
         if payload.get("_http_status"):
             detail["http_status"] = int(payload["_http_status"])
         raise BaiduApiError(errno, message, request_id=request_id, detail=detail)
