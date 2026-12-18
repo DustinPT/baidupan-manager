@@ -25,6 +25,17 @@ MAX_CACHE_SECONDS = 300
 REFRESH_SKEW_SECONDS = 60
 
 
+def token_effective_expires_at(credentials: Credentials) -> int:
+    """返回当前 CLI 本地缓存策略下的实际过期时间戳。"""
+    if credentials.access_token_expires_at <= 0:
+        return 0
+    if credentials.updated_at <= 0:
+        return 0
+    cache_expires_at = credentials.updated_at + MAX_CACHE_SECONDS
+    server_expires_at = credentials.access_token_expires_at - REFRESH_SKEW_SECONDS
+    return min(server_expires_at, cache_expires_at)
+
+
 def token_needs_refresh(credentials: Credentials) -> bool:
     """判断本地缓存的 Access Token 是否需要刷新。"""
     if not credentials.access_token:
@@ -34,11 +45,7 @@ def token_needs_refresh(credentials: Credentials) -> bool:
     if credentials.updated_at <= 0:
         return True
 
-    now = int(time.time())
-    cache_expires_at = credentials.updated_at + MAX_CACHE_SECONDS
-    server_expires_at = credentials.access_token_expires_at - REFRESH_SKEW_SECONDS
-    effective_expires_at = min(server_expires_at, cache_expires_at)
-    return effective_expires_at <= now
+    return token_effective_expires_at(credentials) <= int(time.time())
 
 
 class TokenManager:

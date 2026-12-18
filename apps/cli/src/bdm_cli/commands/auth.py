@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import os
 import platform
+from datetime import datetime
 
 import typer
 from rich.table import Table
@@ -20,7 +21,7 @@ from rich.table import Table
 from bdm_cli.context import CliContext
 from bdm_cli.errors import CliError, guard
 from bdm_cli.store import Credentials
-from bdm_cli.token import TokenManager, token_needs_refresh
+from bdm_cli.token import TokenManager, token_effective_expires_at, token_needs_refresh
 from bdm_cli.version import __version__
 from bdm_core.errors import ExitCode
 
@@ -30,6 +31,13 @@ auth_app = typer.Typer(help="认证与凭证管理", no_args_is_help=True)
 def _platform_info() -> tuple[str, str]:
     """返回当前操作系统名称与架构。"""
     return platform.system(), platform.machine()
+
+
+def _format_time(timestamp: int | None) -> str:
+    """将 Unix 时间戳格式化为本地日期时间。"""
+    if not timestamp:
+        return "-"
+    return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _context(ctx: typer.Context) -> CliContext:
@@ -183,25 +191,46 @@ def status(ctx: typer.Context) -> None:
             )
             raise typer.Exit(code=int(ExitCode.UNAUTHENTICATED))
 
-        # 同步一次服务端状态，顺带刷新 token_version
-        client = context.client(server=credentials.server, api_key=credentials.api_key)
-        server_status = client.device_status()
-        server_version = int(server_status.get("token_version") or 0)
-        if TokenManager.sync_token_version(credentials, server_version):
-            context.store.save(credentials)
+        offline_message = ""
 
-        payload = _status_payload(credentials, backend=context.store.backend)
+        # 优先同步一次服务端状态；若 Web 暂时离线，则回退展示本地缓存信息。
+        try:
+            client = context.client(server=credentials.server, api_key=credentials.api_key)
+            server_status = client.device_status()
+            server_version = int(server_status.get("token_version") or 0)
+            if TokenManager.sync_token_version(credentials, server_version):
+                context.store.save(credentials)
+        except CliError as exc:
+            if exc.exit_code != ExitCode.NETWORK:
+                raise
+            offline_message = exc.message
+            context.renderer.warn("Web 服务暂时不可达，以下展示本地缓存信息")
+
+        payload = _status_payload(
+            credentials,
+            backend=context.store.backend,
+            server_reachable=not bool(offline_message),
+            server_message=offline_message,
+        )
         context.renderer.emit(
             payload, render=lambda console: _render_status(console, payload)
         )
 
 
-def _status_payload(credentials: Credentials, *, backend: str) -> dict:
+def _status_payload(
+    credentials: Credentials,
+    *,
+    backend: str,
+    server_reachable: bool,
+    server_message: str,
+) -> dict:
     """构造认证状态数据。"""
     return {
         "authenticated": True,
         "server": credentials.server,
         "backend": backend,
+        "server_reachable": server_reachable,
+        "server_message": server_message,
         "device": {
             "device_uid": credentials.device_uid,
             "name": credentials.device_name,
@@ -213,7 +242,8 @@ def _status_payload(credentials: Credentials, *, backend: str) -> dict:
         "authorized_paths": credentials.authorized_paths,
         "token_version": credentials.token_version,
         "token_cached": not token_needs_refresh(credentials),
-        "token_expires_at": credentials.access_token_expires_at or None,
+        "token_refreshed_at": credentials.updated_at or None,
+        "token_expires_at": token_effective_expires_at(credentials) or None,
     }
 
 
@@ -223,10 +253,15 @@ def _render_status(console, payload: dict) -> None:
     table.add_column("项", style="bold")
     table.add_column("值")
     table.add_row("Web 服务", str(payload["server"]))
+    table.add_row("服务状态", "在线" if payload.get("server_reachable") else "离线（本地缓存）")
     device = payload["device"]
     table.add_row("设备", f"{device.get('name') or '-'}（{device.get('device_uid') or '-'}）")
     account = payload["account"]
     table.add_row("百度账号", f"{account.get('baidu_name') or '-'}（{account.get('uk') or '-'}）")
     table.add_row("Token 版本", f"v{payload['token_version']}")
     table.add_row("本地 Token", "有效" if payload["token_cached"] else "待刷新")
+    table.add_row("刷新时间", _format_time(payload.get("token_refreshed_at")))
+    table.add_row("过期时间", _format_time(payload.get("token_expires_at")))
     console.print(table)
+    if payload.get("server_message"):
+        console.print(f"说明：{payload['server_message']}")
