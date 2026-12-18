@@ -125,6 +125,7 @@ def persist_authorization(
         raise BdmError(ApiCode.UPSTREAM_ERROR, "百度未返回账号唯一标识，请重试授权")
 
     account = credentials.get_or_create_account(db, info.uk)
+    existing_credential = credentials.get_credential(db, account.id)
     credentials.sync_account_info(db, account, info)
     credential = credentials.store_token_bundle(
         db,
@@ -133,6 +134,7 @@ def persist_authorization(
         bundle=bundle,
         requested_scope=settings.baidu_scope,
         refresh_ahead_seconds=settings.token_refresh_ahead,
+        bump_version=existing_credential is not None,
     )
     credentials.sync_authorized_paths(db, account.id, bundle.authorized_paths)
     return AuthorizationOutcome(
