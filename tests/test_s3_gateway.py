@@ -280,6 +280,12 @@ class _FakeFiles:
         yield from self.list_dir(path, **kwargs)
 
     def iter_all(self, path: str, **kwargs: Any) -> Iterator[BaiduFile]:
+        normalized = path.rstrip("/") or "/"
+        if normalized != "/" and normalized not in self._pan.dirs():
+            raise BaiduApiError(31066, f"文件不存在：{path}")
+        if not kwargs.get("recursion", True):
+            yield from self.list_dir(path)
+            return
         pending = [path]
         while pending:
             current = pending.pop(0)
@@ -717,6 +723,56 @@ def test_list_objects_delimiter_groups_common_prefixes(tmp_path: Path) -> None:
     result = object_service.list_objects(state, root_path=ROOT_PATH, delimiter="/")
     assert [item["key"] for item in result["contents"]] == ["a.txt", "dir/"]
     assert result["common_prefixes"] == ["dir/"]
+
+
+def test_list_objects_missing_directory_prefix_returns_empty(tmp_path: Path) -> None:
+    state = _list_state(tmp_path)
+
+    result = object_service.list_objects(
+        state,
+        root_path=ROOT_PATH,
+        prefix="missing-dir/",
+    )
+
+    assert result == {
+        "contents": [],
+        "common_prefixes": [],
+        "is_truncated": False,
+        "next_token": "",
+    }
+
+
+def test_list_objects_non_directory_prefix_matches_files_and_dirs(tmp_path: Path) -> None:
+    baidu = _FakeBaidu()
+    baidu.add_file(f"{ROOT_PATH}/alpha.txt", b"A")
+    baidu.add_file(f"{ROOT_PATH}/alphabet/nested.txt", b"B")
+    baidu.add_file(f"{ROOT_PATH}/beta.txt", b"C")
+    state = _state(tmp_path, baidu, _FakeControl())
+
+    result = object_service.list_objects(state, root_path=ROOT_PATH, prefix="alph")
+
+    assert [item["key"] for item in result["contents"]] == [
+        "alpha.txt",
+        "alphabet/",
+        "alphabet/nested.txt",
+    ]
+
+
+def test_list_objects_missing_parent_for_non_directory_prefix_returns_empty(tmp_path: Path) -> None:
+    state = _list_state(tmp_path)
+
+    result = object_service.list_objects(
+        state,
+        root_path=ROOT_PATH,
+        prefix="missing-dir/file",
+    )
+
+    assert result == {
+        "contents": [],
+        "common_prefixes": [],
+        "is_truncated": False,
+        "next_token": "",
+    }
 
 
 def test_list_objects_pagination_uses_continuation_token(tmp_path: Path) -> None:

@@ -128,19 +128,62 @@ class BaiduHttp:
 
 
 def parse_json(response: httpx.Response, *, context: str = "百度接口") -> dict[str, Any]:
-    """解析 JSON 响应体，非 JSON 或 HTTP 异常时抛出业务错误。"""
-    if response.status_code >= 400:
-        raise BdmError(
-            ApiCode.UPSTREAM_ERROR,
-            f"{context}返回 HTTP {response.status_code}",
-        )
+    """解析 JSON 响应体，并尽量保留百度上游返回的错误细节。"""
     try:
         payload = response.json()
-    except ValueError as exc:
-        raise BdmError(ApiCode.UPSTREAM_ERROR, f"{context}返回内容无法解析") from exc
+    except ValueError:
+        payload = None
+
+    if response.status_code >= 400:
+        if isinstance(payload, dict) and "errno" in payload:
+            # 百度部分接口会返回 HTTP 4xx，同时仍提供 errno/errmsg/request_id。
+            payload.setdefault("_http_status", response.status_code)
+            return payload
+        raise BdmError(
+            ApiCode.UPSTREAM_ERROR,
+            _http_error_message(response, context=context, payload=payload),
+        )
+    if payload is None:
+        try:
+            response.json()
+        except ValueError as exc:
+            raise BdmError(ApiCode.UPSTREAM_ERROR, f"{context}返回内容无法解析") from exc
+        raise BdmError(ApiCode.UPSTREAM_ERROR, f"{context}返回内容格式异常")
     if not isinstance(payload, dict):
         raise BdmError(ApiCode.UPSTREAM_ERROR, f"{context}返回内容格式异常")
     return payload
+
+
+def _http_error_message(
+    response: httpx.Response, *, context: str, payload: object | None = None
+) -> str:
+    """为 HTTP 错误构造尽量可读的上游错误描述。"""
+    message = f"{context}返回 HTTP {response.status_code}"
+    details = _http_error_details(payload if payload is not None else response.text)
+    if details:
+        return f"{message}（{details}）"
+    return message
+
+
+def _http_error_details(payload: object) -> str:
+    """提取百度响应中的 errno/errmsg/request_id 或文本摘要。"""
+    if isinstance(payload, dict):
+        parts: list[str] = []
+        errno = payload.get("errno")
+        if errno not in (None, ""):
+            parts.append(f"errno={errno}")
+        message = payload.get("errmsg") or payload.get("error_msg") or payload.get("message")
+        if message:
+            parts.append(f"errmsg={message}")
+        request_id = payload.get("request_id")
+        if request_id:
+            parts.append(f"request_id={request_id}")
+        return "，".join(parts)
+    if isinstance(payload, str):
+        text = " ".join(payload.split())
+        if text:
+            return text[:200]
+    return ""
 
 
 def _retry_delay_seconds(attempt: int) -> float:
@@ -157,6 +200,30 @@ def raise_for_errno(payload: dict[str, Any], *, context: str = "百度接口") -
         return
     errno = int(payload.get("errno") or 0)
     if errno != 0:
-        message = str(payload.get("errmsg") or payload.get("error_msg") or "")
+        message = _errno_message(payload, context=context)
         request_id = str(payload.get("request_id") or "")
-        raise BaiduApiError(errno, message, request_id=request_id, detail={"context": context})
+        detail = {"context": context}
+        if payload.get("_http_status"):
+            detail["http_status"] = int(payload["_http_status"])
+        raise BaiduApiError(errno, message, request_id=request_id, detail=detail)
+
+
+def _errno_message(payload: dict[str, Any], *, context: str) -> str:
+    """构造包含 errno / HTTP 状态 / request_id 的百度错误信息。"""
+    errno = int(payload.get("errno") or 0)
+    raw_message = str(payload.get("errmsg") or payload.get("error_msg") or "")
+    request_id = str(payload.get("request_id") or "")
+    http_status = payload.get("_http_status")
+    if not raw_message and not http_status and not request_id:
+        return ""
+    parts: list[str] = []
+    if http_status:
+        parts.append(f"HTTP {int(http_status)}")
+    parts.append(f"errno={errno}")
+    if raw_message:
+        parts.append(f"errmsg={raw_message}")
+    if request_id:
+        parts.append(f"request_id={request_id}")
+    if parts:
+        return f"{context}失败（{'，'.join(parts)}）"
+    return ""

@@ -255,13 +255,17 @@ def list_objects(
     :return: 含 ``contents``、``common_prefixes``、``is_truncated``、``next_token``。
     """
     limit = _limit(max_keys)
-    directory = _list_directory(root_path, prefix)
-    entries = _list_dir(state, directory, recursive=not delimiter)
+    entries, listed_directory = _resolve_list_entries(
+        state,
+        root_path=root_path,
+        prefix=prefix,
+        delimiter=delimiter,
+    )
 
     contents_map: dict[str, dict[str, Any]] = {}
     prefix_map: dict[str, dict[str, Any]] = {}
     for entry in entries:
-        entry_path = _entry_path(entry, directory)
+        entry_path = _entry_path(entry, listed_directory)
         key = _relative_key(root_path, entry_path)
         if entry.isdir:
             key = f"{key}/"
@@ -328,6 +332,48 @@ def _list_directory(root_path: str, prefix: str) -> str:
     return parent_path(full)
 
 
+def _resolve_list_entries(
+    state: GatewayState,
+    *,
+    root_path: str,
+    prefix: str,
+    delimiter: str,
+) -> tuple[list[Any], str]:
+    """按前缀语义解析实际需要列举的百度目录与条目集合。"""
+    recursive = not delimiter
+    if not prefix:
+        directory = (root_path or "").rstrip("/") or "/"
+        return _listall_entries(state, directory, recursive=recursive), directory
+    if prefix.endswith("/"):
+        directory = object_path(root_path, prefix).rstrip("/") or "/"
+        return (
+            _listall_entries(
+                state,
+                directory,
+                recursive=recursive,
+                missing_returns_empty=True,
+            ),
+            directory,
+        )
+
+    parent_directory = _list_directory(root_path, prefix)
+    fragment = prefix.rsplit("/", 1)[-1]
+    direct_entries = _listall_entries(
+        state,
+        parent_directory,
+        recursive=False,
+        missing_returns_empty=True,
+    )
+    entries: list[Any] = []
+    for entry in direct_entries:
+        if not _entry_name(entry).startswith(fragment):
+            continue
+        entries.append(entry)
+        if recursive and entry.isdir and entry.path:
+            entries.extend(_listall_entries(state, entry.path, recursive=True))
+    return entries, parent_directory
+
+
 def _target_path(root_path: str, key: str) -> str:
     """将对象 key 解析为百度路径，目录占位对象会去掉末尾斜杠。"""
     clean_key = key[:-1] if _is_dir_placeholder(key) else key
@@ -339,26 +385,57 @@ def _is_dir_placeholder(key: str) -> bool:
     return bool(key) and key.endswith("/")
 
 
-def _list_dir(state: GatewayState, directory: str, *, recursive: bool) -> list:
-    """列出指定目录，目录不存在时返回空列表。"""
+def _listall_entries(
+    state: GatewayState,
+    directory: str,
+    *,
+    recursive: bool,
+    missing_returns_empty: bool = False,
+) -> list[Any]:
+    """优先使用 ``listall`` 列举目录；命中频控时回退到 ``list``。"""
+    return state.baidu.execute(
+        lambda client: _collect_listall(
+            client,
+            directory,
+            recursive=recursive,
+            missing_returns_empty=missing_returns_empty,
+        )
+    )
+
+
+def _collect_listall(
+    client: BaiduPanClient,
+    directory: str,
+    *,
+    recursive: bool,
+    missing_returns_empty: bool,
+) -> list[Any]:
+    """在单次百度会话内使用 ``listall`` 读取目录列表。"""
     try:
-        return state.baidu.execute(lambda client: _collect(client, directory, recursive))
-    except BdmError as exc:
-        if exc.code == ApiCode.NOT_FOUND:
+        return list(client.files.iter_all(directory, recursion=recursive))
+    except BaiduApiError as exc:
+        if missing_returns_empty and _is_listall_missing(exc):
             return []
-        raise
-
-
-def _collect(client: BaiduPanClient, directory: str, recursive: bool) -> list:
-    """在单次百度会话内完整读取目录列表（避免惰性迭代跨越会话）。"""
-    if recursive:
+        if not _should_fallback_walk_dir(exc):
+            raise
         try:
-            return list(client.files.iter_all(directory, recursion=True))
-        except BaiduApiError as exc:
-            if exc.code != ApiCode.RATE_LIMITED:
-                raise
-            return _walk_dir(client, directory)
-    return client.files.list_dir(directory)
+            if recursive:
+                return _walk_dir(client, directory)
+            return list(client.files.iter_dir(directory))
+        except BdmError as fallback_exc:
+            if missing_returns_empty and fallback_exc.code == ApiCode.NOT_FOUND:
+                return []
+            raise fallback_exc from exc
+
+
+def _should_fallback_walk_dir(error: BaiduApiError) -> bool:
+    """判断递归 ``listall`` 失败后是否应回退到逐层遍历。"""
+    return error.code == ApiCode.RATE_LIMITED
+
+
+def _is_listall_missing(error: BaiduApiError) -> bool:
+    """判断 ``listall`` 是否明确表示目录不存在。"""
+    return error.errno == 31066
 
 
 def _walk_dir(client: BaiduPanClient, directory: str) -> list:
@@ -380,6 +457,15 @@ def _entry_path(entry: Any, directory: str) -> str:
     if entry.path:
         return entry.path
     return f"{directory.rstrip('/')}/{entry.filename}"
+
+
+def _entry_name(entry: Any) -> str:
+    """返回条目的文件名，兼容替身对象缺失字段的场景。"""
+    if entry.filename:
+        return entry.filename
+    if entry.path:
+        return entry.path.rstrip("/").rsplit("/", 1)[-1]
+    return ""
 
 
 def _relative_key(root_path: str, path: str) -> str:
