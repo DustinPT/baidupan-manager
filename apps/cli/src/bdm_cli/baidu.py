@@ -8,7 +8,7 @@ Token 失效错误时强制刷新后有限次数重试。所有文件类命令�
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TypeVar
+from typing import TypeVar, cast
 
 from bdm_baidu.client import BaiduPanClient
 from bdm_baidu.errors import BaiduApiError
@@ -62,12 +62,12 @@ class BaiduSession:
         :param func: 接收 :class:`BaiduPanClient` 并返回结果的调用。
         """
         try:
-            return func(self.client())
+            return func(cast(BaiduPanClient, self.client()))
         except BaiduApiError as exc:
             if not exc.token_expired or MAX_TOKEN_RETRY <= 0:
                 raise
         # Token 明确失效：强制刷新后重建客户端重试一次
-        return func(self._rebuild())
+        return func(cast(BaiduPanClient, self._rebuild()))
 
     def _rebuild(self) -> AuthorizedBaiduClient:
         """强制刷新 Token 并重建客户端。"""
@@ -75,7 +75,9 @@ class BaiduSession:
         if self._client is not None:
             self._client.close()
         self._client = BaiduPanClient(token)
-        self._guarded_client = AuthorizedBaiduClient(self._client, self._credentials.authorized_paths)
+        self._guarded_client = AuthorizedBaiduClient(
+            self._client, self._credentials.authorized_paths
+        )
         return self._guarded_client
 
     def set_authorized_paths(self, paths: list[str], *, persist: bool = False) -> None:

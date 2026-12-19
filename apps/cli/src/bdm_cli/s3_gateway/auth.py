@@ -131,7 +131,12 @@ def authenticate(
                 action="访问 Bucket 根目录",
             )
         except BdmError as exc:
-            raise S3Error("AccessDenied", exc.message, status_code=403, resource=request.url.path) from exc
+            raise S3Error(
+                "AccessDenied",
+                exc.message,
+                status_code=403,
+                resource=request.url.path,
+            ) from exc
     if baidu is not None and hasattr(baidu, "set_authorized_paths"):
         baidu.set_authorized_paths(current_paths, persist=False)
     return S3Auth(
