@@ -245,6 +245,7 @@ def test_cli_s3_auth_context_returns_secret_and_permissions(settings: Settings) 
         assert data["secret_key"] == created["secret_key"]
         assert data["credential_status"] == "active"
         assert data["bucket_root_path"].endswith(f"oss/buckets/{BUCKET}")
+        assert "authorized_paths" in data
 
 
 def test_cli_s3_auth_context_rejects_unknown_key(settings: Settings) -> None:

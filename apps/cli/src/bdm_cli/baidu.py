@@ -12,6 +12,7 @@ from typing import TypeVar
 
 from bdm_baidu.client import BaiduPanClient
 from bdm_baidu.errors import BaiduApiError
+from bdm_cli.baidu_guard import AuthorizedBaiduClient
 from bdm_cli.context import CliContext
 from bdm_cli.store import Credentials
 from bdm_cli.token import TokenManager
@@ -34,6 +35,7 @@ class BaiduSession:
         self._manager = TokenManager(context)
         self._credentials = credentials or context.require_credentials()
         self._client: BaiduPanClient | None = None
+        self._guarded_client: AuthorizedBaiduClient | None = None
 
     @property
     def credentials(self) -> Credentials:
@@ -44,11 +46,15 @@ class BaiduSession:
         """确保本地持有有效 Access Token 并返回。"""
         return self._manager.access_token(credentials=self._credentials, force=force).access_token
 
-    def client(self) -> BaiduPanClient:
+    def client(self) -> AuthorizedBaiduClient:
         """返回百度网盘客户端（惰性创建，复用同一连接）。"""
         if self._client is None:
             self._client = BaiduPanClient(self.ensure_token())
-        return self._client
+        if self._guarded_client is None:
+            self._guarded_client = AuthorizedBaiduClient(
+                self._client, self._credentials.authorized_paths
+            )
+        return self._guarded_client
 
     def execute(self, func: Callable[[BaiduPanClient], T]) -> T:
         """执行百度 API 调用；Token 失效时强制刷新后重试（有限次数）。
@@ -63,16 +69,29 @@ class BaiduSession:
         # Token 明确失效：强制刷新后重建客户端重试一次
         return func(self._rebuild())
 
-    def _rebuild(self) -> BaiduPanClient:
+    def _rebuild(self) -> AuthorizedBaiduClient:
         """强制刷新 Token 并重建客户端。"""
         token = self.ensure_token(force=True)
         if self._client is not None:
             self._client.close()
         self._client = BaiduPanClient(token)
-        return self._client
+        self._guarded_client = AuthorizedBaiduClient(self._client, self._credentials.authorized_paths)
+        return self._guarded_client
+
+    def set_authorized_paths(self, paths: list[str], *, persist: bool = False) -> None:
+        """更新当前会话使用的授权目录。"""
+        updated = [str(path) for path in paths]
+        if updated == list(self._credentials.authorized_paths or []):
+            return
+        self._credentials.authorized_paths = updated
+        if persist:
+            self._context.store.save(self._credentials)
+        if self._client is not None:
+            self._guarded_client = AuthorizedBaiduClient(self._client, updated)
 
     def close(self) -> None:
         """关闭客户端连接。"""
         if self._client is not None:
             self._client.close()
             self._client = None
+        self._guarded_client = None

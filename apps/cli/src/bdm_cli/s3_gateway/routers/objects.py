@@ -45,7 +45,7 @@ STREAM_CHUNK_SIZE = 1024 * 1024
 def list_objects_v2(request: Request, bucket: str) -> Response:
     """列出 Bucket 下的对象，支持前缀、分隔符与分页。"""
     state = get_state(request)
-    auth = authenticate(request, control=state.control, bucket=bucket)
+    auth = authenticate(request, control=state.control, bucket=bucket, baidu=state.baidu)
     query = request.query_params
     prefix = query.get("prefix", "")
     delimiter = query.get("delimiter", "")
@@ -80,7 +80,7 @@ async def delete_objects(request: Request, bucket: str) -> Response:
         raise S3Error("MethodNotAllowed", "不支持的 Bucket 级 POST 操作", status_code=405)
     state = get_state(request)
     auth = await run_in_threadpool(
-        authenticate, request, control=state.control, bucket=bucket
+        authenticate, request, control=state.control, bucket=bucket, baidu=state.baidu
     )
     body = await request.body()
     keys, quiet = parse_delete_request(body)
@@ -103,7 +103,7 @@ async def delete_objects(request: Request, bucket: str) -> Response:
 def head_object(request: Request, bucket: str, key: str) -> Response:
     """返回对象元信息，响应体为空。"""
     state = get_state(request)
-    auth = authenticate(request, control=state.control, bucket=bucket)
+    auth = authenticate(request, control=state.control, bucket=bucket, baidu=state.baidu)
     meta = object_service.head_object(state, root_path=auth.root_path, key=key)
     headers = {
         "Content-Length": str(meta["size"]),
@@ -121,7 +121,7 @@ def head_object(request: Request, bucket: str, key: str) -> Response:
 def get_object(request: Request, bucket: str, key: str) -> Response:
     """流式返回对象内容，支持 ``Range`` 分段读取。"""
     state = get_state(request)
-    auth = authenticate(request, control=state.control, bucket=bucket)
+    auth = authenticate(request, control=state.control, bucket=bucket, baidu=state.baidu)
     info = object_service.get_object_info(state, root_path=auth.root_path, key=key)
     meta = object_service.head_object(state, root_path=auth.root_path, key=key)
     byte_range = object_service.parse_range(request.headers.get("range", ""), info.size)
@@ -153,7 +153,7 @@ async def put_object(request: Request, bucket: str, key: str) -> Response:
     """写入对象；携带 ``partNumber`` 与 ``uploadId`` 时按 Multipart 分片处理。"""
     state = get_state(request)
     auth = await run_in_threadpool(
-        authenticate, request, control=state.control, bucket=bucket
+        authenticate, request, control=state.control, bucket=bucket, baidu=state.baidu
     )
     upload_id = request.query_params.get("uploadId", "")
     part_number = request.query_params.get("partNumber", "")
@@ -193,7 +193,7 @@ async def put_object(request: Request, bucket: str, key: str) -> Response:
 def delete_object(request: Request, bucket: str, key: str) -> Response:
     """删除对象；携带 ``uploadId`` 时按中止 Multipart 会话处理。"""
     state = get_state(request)
-    auth = authenticate(request, control=state.control, bucket=bucket)
+    auth = authenticate(request, control=state.control, bucket=bucket, baidu=state.baidu)
     upload_id = request.query_params.get("uploadId", "")
     if upload_id:
         multipart_service.abort(state, upload_id=upload_id)

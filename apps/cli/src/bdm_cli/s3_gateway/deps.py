@@ -34,6 +34,10 @@ class BaiduProvider(Protocol):
         """释放底层连接。"""
         ...
 
+    def set_authorized_paths(self, paths: list[str], *, persist: bool = False) -> None:
+        """更新当前会话使用的授权目录。"""
+        ...
+
 
 @dataclass(slots=True)
 class MultipartPartState:

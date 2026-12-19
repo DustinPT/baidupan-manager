@@ -158,12 +158,16 @@ class _FakeControl:
         buckets: dict[str, bool] | None = None,
         secret_keys: dict[str, str] | None = None,
         permissions: dict[str, list[str]] | None = None,
+        authorized_paths: list[str] | None = None,
     ) -> None:
         default_buckets = {BUCKET: True}
         default_keys = {ACCESS_KEY: SECRET_KEY}
         self.buckets = dict(buckets if buckets is not None else default_buckets)
         self.secret_keys = dict(secret_keys if secret_keys is not None else default_keys)
         self.permissions = dict(permissions or {})
+        self.authorized_paths = list(
+            authorized_paths if authorized_paths is not None else [f"/apps/{APP_NAME}"]
+        )
         self.auth_calls: list[str] = []
 
     def _root(self, name: str) -> str:
@@ -211,6 +215,7 @@ class _FakeControl:
             "credential_status": "active",
             "bucket_permissions": list(self.permissions.get(access_key, [])),
             "bucket_root_path": root,
+            "authorized_paths": list(self.authorized_paths),
         }
 
 
@@ -425,6 +430,7 @@ class _FakeBaidu:
         self.mkdirs: list[str] = []
         self.deleted: list[str] = []
         self.uploads: list[dict[str, Any]] = []
+        self.authorized_paths: list[str] = []
         self.closed = False
         self.files = _FakeFiles(self)
         self.upload = _FakeUpload(self)
@@ -452,6 +458,9 @@ class _FakeBaidu:
 
     def execute(self, func: Any) -> Any:
         return func(self)
+
+    def set_authorized_paths(self, paths: list[str], *, persist: bool = False) -> None:
+        self.authorized_paths = list(paths)
 
     def close(self) -> None:
         self.closed = True
@@ -516,6 +525,14 @@ def test_object_path_joins_root_and_key() -> None:
 def test_parent_path_returns_root_for_top_level() -> None:
     assert parent_path("/a/b/c.txt") == "/a/b"
     assert parent_path("/a.txt") == "/"
+
+
+def test_gateway_rejects_bucket_root_outside_authorized_paths(gateway: _Gateway) -> None:
+    gateway.control.authorized_paths = ["/apps/another-app"]
+
+    resp = gateway.client.request("HEAD", f"/{BUCKET}")
+
+    assert resp.status_code == 403
 
 
 @pytest.mark.parametrize(

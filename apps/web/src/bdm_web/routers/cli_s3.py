@@ -22,7 +22,7 @@ from bdm_web.middleware import client_ip
 from bdm_web.models import S3Bucket, S3Credential
 from bdm_web.responses import ok
 from bdm_web.schemas import S3AuthContextRequest
-from bdm_web.services import audit, s3
+from bdm_web.services import audit, credentials, s3
 
 api = APIRouter(prefix="/api/v1/cli/s3", tags=["cli-s3"])
 
@@ -87,6 +87,10 @@ def s3_auth_context(
     :raises BdmError: 凭据不存在/已吊销、Bucket 不存在/停用或越权时抛出。
     """
     ip = client_ip(request.scope)
+    account = credentials.get_account(db)
+    authorized_paths: list[str] = []
+    if account is not None:
+        authorized_paths = credentials.list_authorized_paths(db, account.id)
     credential = s3.get_credential_by_access_key(db, payload.access_key)
     if credential is None or not s3.credential_status_ok(credential):
         audit.record(
@@ -138,5 +142,6 @@ def s3_auth_context(
             "credential_status": credential.status,
             "bucket_permissions": bucket_permissions,
             "bucket_root_path": bucket_root_path,
+            "authorized_paths": authorized_paths,
         }
     )

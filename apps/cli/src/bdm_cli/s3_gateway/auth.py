@@ -16,12 +16,15 @@ from __future__ import annotations
 import hashlib
 import hmac
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import parse_qsl, quote
 
 from starlette.requests import Request
 
+from bdm_cli.baidu_guard import PathAuthorizer
 from bdm_cli.s3_gateway.control_plane import ControlPlaneProvider
 from bdm_cli.s3_gateway.errors import S3Error
+from bdm_core.errors import BdmError
 from bdm_core.security import constant_time_compare
 
 ALGORITHM = "AWS4-HMAC-SHA256"
@@ -61,6 +64,7 @@ class S3Auth:
     bucket: str = ""
     root_path: str = ""
     bucket_permissions: list[str] = field(default_factory=list)
+    authorized_paths: list[str] = field(default_factory=list)
 
 
 def authenticate(
@@ -68,6 +72,7 @@ def authenticate(
     *,
     control: ControlPlaneProvider,
     bucket: str = "",
+    baidu: Any | None = None,
 ) -> S3Auth:
     """校验请求签名并返回鉴权上下文。
 
@@ -113,11 +118,28 @@ def authenticate(
     allowed = (
         [str(item) for item in permissions] if isinstance(permissions, list) else []
     )
+    authorized_paths = context.get("authorized_paths")
+    current_paths = (
+        [str(item) for item in authorized_paths]
+        if isinstance(authorized_paths, list)
+        else []
+    )
+    if bucket:
+        try:
+            PathAuthorizer(current_paths).ensure_path(
+                str(context.get("bucket_root_path") or ""),
+                action="访问 Bucket 根目录",
+            )
+        except BdmError as exc:
+            raise S3Error("AccessDenied", exc.message, status_code=403, resource=request.url.path) from exc
+    if baidu is not None and hasattr(baidu, "set_authorized_paths"):
+        baidu.set_authorized_paths(current_paths, persist=False)
     return S3Auth(
         access_key=credential.access_key,
         bucket=bucket,
         root_path=str(context.get("bucket_root_path") or ""),
         bucket_permissions=allowed,
+        authorized_paths=current_paths,
     )
 
 

@@ -34,7 +34,7 @@ async def multipart(request: Request, bucket: str, key: str) -> Response:
     """创建或完成 Multipart 上传会话。"""
     state = get_state(request)
     auth = await run_in_threadpool(
-        authenticate, request, control=state.control, bucket=bucket
+        authenticate, request, control=state.control, bucket=bucket, baidu=state.baidu
     )
     upload_id = request.query_params.get("uploadId", "")
 

@@ -24,7 +24,7 @@ api = APIRouter()
 def list_buckets(request: Request) -> Response:
     """列出当前凭据可见的全部已启用 Bucket。"""
     state = get_state(request)
-    auth = authenticate(request, control=state.control)
+    auth = authenticate(request, control=state.control, baidu=state.baidu)
     buckets = bucket_service.visible_buckets(state.control)
     if auth.bucket_permissions:
         buckets = [item for item in buckets if item.get("name") in auth.bucket_permissions]
@@ -39,7 +39,7 @@ def head_bucket(request: Request, bucket: str) -> Response:
     ``authenticate`` 在 Bucket 不存在、已停用或越权时直接抛出对应 S3 错误。
     """
     state = get_state(request)
-    authenticate(request, control=state.control, bucket=bucket)
+    authenticate(request, control=state.control, bucket=bucket, baidu=state.baidu)
     return Response(status_code=200)
 
 
@@ -53,5 +53,5 @@ def create_bucket(request: Request, bucket: str) -> Response:
     工作。Bucket 不存在或无权限时，``authenticate`` 会抛出对应 S3 错误。
     """
     state = get_state(request)
-    authenticate(request, control=state.control, bucket=bucket)
+    authenticate(request, control=state.control, bucket=bucket, baidu=state.baidu)
     return Response(status_code=200)

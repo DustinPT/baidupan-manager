@@ -280,9 +280,6 @@ def cli_config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _patch_web(
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    token_version: int = 1,
-    authorized: bool = True,
 ) -> None:
     """以固定数据替换 Web 客户端的底层请求。"""
 
@@ -305,9 +302,9 @@ def _patch_web(
                     "os_name": "Darwin",
                     "os_arch": "arm64",
                 },
-                "account": {"authorized": authorized, "baidu_name": "用户", "uk": "999"},
+                "account": {"authorized": True, "baidu_name": "用户", "uk": "999"},
                 "authorized_paths": ["/apps/demo"],
-                "token_version": token_version,
+                "token_version": 1,
             }
         if path == client_module.PATH_DEVICE_REPORT:
             return {}
@@ -315,7 +312,7 @@ def _patch_web(
             return {
                 "access_token": "tok-1",
                 "expires_at": int(time.time()) + 3600,
-                "token_version": token_version,
+                "token_version": 1,
                 "scope": "basic,netdisk",
                 "authorized_paths": ["/apps/demo"],
                 "account": {"baidu_name": "用户", "uk": "999"},
@@ -368,6 +365,22 @@ def test_cli_auth_status_after_login(cli_config_dir: Path, monkeypatch: pytest.M
     assert payload["data"]["token_cached"] is True
 
 
+def test_cli_auth_status_renders_authorized_paths(
+    cli_config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_web(monkeypatch)
+    runner.invoke(
+        cli_app,
+        ["login", "--server", "https://a.example", "--api-key", "bdmk_test"],
+    )
+
+    result = runner.invoke(cli_app, ["auth", "status"])
+
+    assert result.exit_code == int(ExitCode.SUCCESS), result.output
+    assert "授权目录" in result.stdout
+    assert "/apps/demo" in result.stdout
+
+
 def test_cli_auth_status_unauthenticated(cli_config_dir: Path) -> None:
     result = runner.invoke(cli_app, ["--json", "auth", "status"])
     assert result.exit_code == int(ExitCode.UNAUTHENTICATED)
@@ -404,9 +417,7 @@ def test_cli_login_maps_api_error(cli_config_dir: Path, monkeypatch: pytest.Monk
     assert result.exit_code == int(ExitCode.UNAUTHENTICATED)
 
 
-def test_cli_auth_status_syncs_token_version(
-    cli_config_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_cli_auth_status_reads_local_cache_only(cli_config_dir: Path) -> None:
     store = _file_store(cli_config_dir)
     store.save(
         Credentials(
@@ -417,17 +428,17 @@ def test_cli_auth_status_syncs_token_version(
             token_version=1,
         )
     )
-    # 服务端发生全局轮换：token_version 变为 2
-    _patch_web(monkeypatch, token_version=2)
 
     result = runner.invoke(cli_app, ["--json", "auth", "status"])
     assert result.exit_code == int(ExitCode.SUCCESS), result.output
 
     reloaded = store.load()
     assert reloaded is not None
-    assert reloaded.token_version == 2
-    assert reloaded.access_token == ""
-    assert json.loads(result.stdout)["data"]["token_cached"] is False
+    assert reloaded.token_version == 1
+    assert reloaded.access_token == "old"
+    payload = json.loads(result.stdout)["data"]
+    assert payload["token_version"] == 1
+    assert payload["token_cached"] is False
 
 
 def test_cli_device_list(cli_config_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
