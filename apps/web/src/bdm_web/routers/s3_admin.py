@@ -224,9 +224,12 @@ async def create_credential_submit(
     name = str(form.get("name", "")).strip()
     raw_buckets = str(form.get("buckets", "")).strip()
     buckets = [item.strip() for item in raw_buckets.split(",") if item.strip()]
-    credential, access_key, secret_key = s3.generate_credential(
-        db, cipher, name=name, buckets=buckets
-    )
+    try:
+        credential, access_key, secret_key = s3.generate_credential(
+            db, cipher, name=name, buckets=buckets
+        )
+    except BdmError as exc:
+        return _redirect("/s3", error=exc.message)
     audit.record(
         db,
         event=AuditEvent.S3_CREDENTIAL_CREATE,

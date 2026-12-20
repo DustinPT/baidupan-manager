@@ -194,8 +194,74 @@ input:focus, select:focus { outline: 2px solid #bfdbfe; border-color: var(--prim
 .field-check { flex-direction: row; align-items: center; gap: 8px; flex: none; }
 .field-check > span { font-size: 14px; color: inherit; }
 
+/* ---------- 对话框 ---------- */
+.modal-open { overflow: hidden; }
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.48);
+}
+
+.dialog-backdrop[hidden] {
+  display: none;
+}
+
+.dialog {
+  width: min(100%, 560px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.18);
+}
+
+.dialog-head,
+.dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+}
+
+.dialog-head {
+  border-bottom: 1px solid var(--border);
+}
+
+.dialog-title {
+  margin: 0;
+  font-size: 18px;
+}
+
+.dialog-body {
+  padding: 18px 20px;
+  color: var(--text);
+}
+
+.dialog-body p {
+  margin: 0;
+}
+
+.dialog-body p + p {
+  margin-top: 12px;
+}
+
+.dialog-actions {
+  justify-content: flex-end;
+  border-top: 1px solid var(--border);
+}
+
 @media (max-width: 640px) {
   .kv { grid-template-columns: 1fr; gap: 2px 0; }
   .kv dt { margin-top: 8px; }
   .container { padding: 16px; }
+  .dialog-backdrop { padding: 16px; }
+  .dialog-head,
+  .dialog-actions,
+  .dialog-body { padding-left: 16px; padding-right: 16px; }
 }

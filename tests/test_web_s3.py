@@ -196,6 +196,50 @@ def test_admin_s3_credential_revoke(settings: Settings) -> None:
         assert resp.json()["data"]["credential"]["status"] == "revoked"
 
 
+def test_admin_s3_credential_rejects_blank_name_via_api(settings: Settings) -> None:
+    with _client(settings) as client:
+        csrf = _login(client)
+        resp = client.post(
+            "/api/v1/admin/s3/credentials",
+            json={"name": "", "buckets": []},
+            headers=_csrf(csrf),
+        )
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["code"] == int(ApiCode.PARAMETER_ERROR)
+        assert "凭据名称不能为空" in json.dumps(resp.json()["data"], ensure_ascii=False)
+
+
+def test_admin_s3_credential_rejects_whitespace_name_via_api(settings: Settings) -> None:
+    with _client(settings) as client:
+        csrf = _login(client)
+        resp = client.post(
+            "/api/v1/admin/s3/credentials",
+            json={"name": "   ", "buckets": []},
+            headers=_csrf(csrf),
+        )
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["code"] == int(ApiCode.PARAMETER_ERROR)
+        assert "凭据名称不能为空" in json.dumps(resp.json()["data"], ensure_ascii=False)
+
+
+def test_s3_page_rejects_blank_credential_name(settings: Settings) -> None:
+    with _client(settings) as client:
+        _login(client)
+        page = client.get("/s3")
+        assert page.status_code == 200
+        assert "name=\"name\" required" in page.text
+
+        resp = client.post(
+            "/s3/credentials/create",
+            data={"name": "   ", "buckets": "", "csrf_token": page.text.split('name="csrf_token" value="')[1].split('"', 1)[0]},
+            follow_redirects=False,
+        )
+        assert resp.status_code == 303
+        assert "error=%E5%87%AD%E6%8D%AE%E5%90%8D%E7%A7%B0%E4%B8%8D%E8%83%BD%E4%B8%BA%E7%A9%BA" in resp.headers[
+            "location"
+        ]
+
+
 # --------------------------------------------------------------------------
 # CLI 设备专用资源接口
 # --------------------------------------------------------------------------

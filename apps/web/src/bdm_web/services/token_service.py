@@ -200,7 +200,7 @@ class TokenService:
         )
 
     def rotate(self, *, reason: str = "manual") -> RefreshOutcome:
-        """主动轮换：刷新 Token 并递增全局版本，使旧 Access Token 失效（尽力而为）。"""
+        """主动轮换：刷新 Token 并递增全局版本，促使客户端改用新 Token 版本。"""
         return self.refresh(reason=reason, bump_version=True)
 
     # ------------------------------------------------------------------

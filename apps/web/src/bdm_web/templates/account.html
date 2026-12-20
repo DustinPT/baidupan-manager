@@ -29,6 +29,11 @@
   {% else %}
   <p class="muted">暂无授权目录。</p>
   {% endif %}
+  {% if overview.authorized and security_boundary %}
+  <div class="alert alert-warn">
+    {{ security_boundary.notice }}
+  </div>
+  {% endif %}
   <div class="actions" id="baidu-actions">
     {# 授权发起使用 GET 链接：表单 POST 会被 CSP form-action 拦截跨域重定向跳转 #}
     <a class="btn btn-primary" href="/baidu/oauth/start?csrf_token={{ csrf_token | urlencode }}">
@@ -37,20 +42,20 @@
     {% if overview.authorized %}
     <form method="post" action="/baidu/rotate" class="inline-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="btn">主动轮换 Token</button>
+      <button type="button" class="btn"
+              data-confirm-title="确认主动轮换 Token"
+              data-confirm-submit-label="确认轮换"
+              data-confirm-message="这会刷新服务端 Token，但不会让百度侧旧 Access Token 立即失效。&#10;&#10;若为 Token 泄露处置，请先前往百度网盘「设置 -> 帐号管理 -> 授权管理」解除授权，再重新授权。">主动轮换 Token</button>
     </form>
-    <form method="post" action="/baidu/unbind" class="inline-form"
-          onsubmit="return confirm('确认解除本地账号绑定？该操作不会撤销百度侧授权。');">
+    <form method="post" action="/baidu/unbind" class="inline-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="btn btn-danger">解除本地绑定</button>
+      <button type="button" class="btn btn-danger"
+              data-confirm-title="确认解除本地绑定"
+              data-confirm-submit-label="确认解除"
+              data-confirm-message="该操作只会解除本地账号绑定，不会撤销百度侧授权。">解除本地绑定</button>
     </form>
     {% endif %}
   </div>
-  {% if security_boundary %}
-  <p class="muted">
-    失效边界（{{ '已验证' if security_boundary.confirmed else '降级承诺' }}）：{{ security_boundary.notice }}
-  </p>
-  {% endif %}
 </section>
 
 <section class="card">
@@ -73,4 +78,6 @@
     <button type="submit" class="btn btn-primary">修改密码</button>
   </form>
 </section>
+
+<script src="{{ static_asset('app.js') }}" defer></script>
 {% endblock %}

@@ -301,7 +301,14 @@ async def rotate_token(
     db.commit()
     outcome = TokenService(settings, cipher).rotate(reason="manual")
     if outcome.ok:
-        return _redirect(message=outcome.message)
+        return _redirect(
+            message=(
+                f"{outcome.message}。注意：这不会让百度侧旧 Access Token 立即失效。"
+                "旧 Token 会在到期、百度网盘解除授权或重新授权一次后失效。"
+                "若为泄露处置，请前往百度网盘「设置 -> 帐号管理 -> 授权管理」"
+                "解除当前应用授权，再回到本系统重新授权。"
+            )
+        )
     return _redirect(error=f"Token 轮换失败：{outcome.message}")
 
 

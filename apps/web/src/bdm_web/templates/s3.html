@@ -100,7 +100,7 @@
   <form method="post" action="/s3/credentials/create" class="form form-inline"
         id="create-credential-form" hidden>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label class="field"><span>凭据名称</span><input type="text" name="name" maxlength="128"
+    <label class="field"><span>凭据名称</span><input type="text" name="name" required maxlength="128"
         placeholder="本机备份工具"></label>
     <label class="field"><span>允许的 Bucket（逗号分隔，留空表示全部）</span>
       <input type="text" name="buckets" placeholder="archive, backup"></label>
@@ -137,10 +137,12 @@
         </td>
         <td class="actions-cell">
           {% if credential.status == 'active' %}
-          <form method="post" action="/s3/credentials/{{ credential.id }}/revoke" class="inline-form"
-                onsubmit="return confirm('确认吊销该凭据？后续请求将立即失效。');">
+          <form method="post" action="/s3/credentials/{{ credential.id }}/revoke" class="inline-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button type="submit" class="btn btn-sm btn-danger">吊销</button>
+            <button type="button" class="btn btn-sm btn-danger"
+                    data-confirm-title="确认吊销凭据"
+                    data-confirm-submit-label="确认吊销"
+                    data-confirm-message="吊销后，该凭据的后续请求将立即失效。">吊销</button>
           </form>
           {% endif %}
         </td>
@@ -153,5 +155,5 @@
   {% endif %}
 </section>
 
-<script src="/static/app.js" defer></script>
+<script src="{{ static_asset('app.js') }}" defer></script>
 {% endblock %}

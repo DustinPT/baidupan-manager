@@ -3,7 +3,7 @@
 撤销流程严格遵循需求约定：
 
 1. 立即将目标设备标记为撤销中，并即时失效其 API Key。
-2. 触发一次全局百度 Token 轮换（尽力而为，用于让旧 Access Token 失效）。
+2. 触发一次全局百度 Token 轮换，用于让服务端后续下发新的 Token 版本。
 3. 无论轮换是否成功，设备都保持已撤销状态；轮换失败时记录告警。
 
 关键点：Step 1 的写事务先提交，确保被撤销设备在此后任何请求中都被立即拒绝；
@@ -54,7 +54,7 @@ def revoke_device(
         device_uid = device.device_uid
         device_name = device.name
 
-    # API Key 已即时失效；以下为可失败的全局 Token 轮换
+    # API Key 已即时失效；以下轮换只影响后续下发，不会让百度侧旧 Token 立即失效
     rotation = TokenService(settings, cipher).rotate(reason="device_revoke")
 
     with db_module.session_scope() as db:
@@ -77,11 +77,18 @@ def revoke_device(
         )
 
     if rotation.ok:
-        message = f"设备 {device_name} 已撤销，并已完成百度 Token 轮换"
+        message = (
+            f"设备 {device_name} 已撤销，并已完成百度 Token 轮换。"
+            "该设备已无法再获取新 Token，但百度侧旧 Access Token 不会因此立即失效；"
+            "若怀疑旧 Access Token 泄露，请按百度官方建议"
+            "前往百度网盘「设置 -> 帐号管理 -> 授权管理」解除当前应用授权，再重新授权。"
+        )
     else:
         message = (
             f"设备 {device_name} 已撤销，但百度 Token 轮换未完成（{rotation.message}）。"
             "该设备已无法再获取新 Token，请关注告警并稍后重试轮换。"
+            "这不会让百度侧旧 Access Token 立即失效。若怀疑旧 Access Token 泄露，请按百度官方建议前往百度网盘"
+            "「设置 -> 帐号管理 -> 授权管理」解除当前应用授权，再重新授权。"
         )
     return RevokeOutcome(ok=True, rotation_ok=rotation.ok, message=message)
 
@@ -120,10 +127,17 @@ def revoke_all_devices(
         )
 
     if rotation.ok:
-        message = f"已撤销全部 {len(device_ids)} 台设备，并完成百度 Token 轮换"
+        message = (
+            f"已撤销全部 {len(device_ids)} 台设备，并完成百度 Token 轮换。"
+            "这些设备已无法再获取新 Token，但百度侧旧 Access Token 不会因此立即失效；"
+            "若怀疑旧 Access Token 泄露，请按百度官方建议"
+            "前往百度网盘「设置 -> 帐号管理 -> 授权管理」解除当前应用授权，再重新授权。"
+        )
     else:
         message = (
             f"已撤销全部 {len(device_ids)} 台设备，但百度 Token 轮换未完成"
             f"（{rotation.message}），请关注告警并稍后重试轮换。"
+            "这不会让百度侧旧 Access Token 立即失效。若怀疑旧 Access Token 泄露，请按百度官方建议前往百度网盘"
+            "「设置 -> 帐号管理 -> 授权管理」解除当前应用授权，再重新授权。"
         )
     return RevokeOutcome(ok=True, rotation_ok=rotation.ok, message=message)

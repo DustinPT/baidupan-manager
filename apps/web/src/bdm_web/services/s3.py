@@ -54,6 +54,16 @@ def validate_bucket_name(name: str) -> str:
     return value
 
 
+def validate_credential_name(name: str) -> str:
+    """校验并规范化 S3 凭据名称。"""
+    value = (name or "").strip()
+    if not value:
+        raise BdmError(ApiCode.PARAMETER_ERROR, "凭据名称不能为空")
+    if len(value) > 128:
+        raise BdmError(ApiCode.PARAMETER_ERROR, "凭据名称长度不能超过 128 个字符")
+    return value
+
+
 # --------------------------------------------------------------------------
 # Bucket
 # --------------------------------------------------------------------------
@@ -127,6 +137,7 @@ def generate_credential(
     :param buckets: 允许访问的 Bucket 名列表；为空表示可访问全部已启用 Bucket。
     :return: ``(凭据, access_key, 明文 secret_key)``，明文只在创建时返回一次。
     """
+    credential_name = validate_credential_name(name)
     access_key = _generate_access_key()
     while db.scalar(select(S3Credential.id).where(S3Credential.access_key == access_key)):
         access_key = _generate_access_key()
@@ -134,7 +145,7 @@ def generate_credential(
     credential = S3Credential(
         access_key=access_key,
         secret_key_enc=cipher.encrypt(secret_key),
-        name=(name or "").strip(),
+        name=credential_name,
         status=S3CredentialStatus.ACTIVE.value,
         buckets=list(dict.fromkeys(str(b) for b in (buckets or []))),
     )
@@ -189,4 +200,3 @@ def revoke_credential(db: OrmSession, credential: S3Credential) -> None:
     credential.revoked_at = utcnow()
     credential.updated_at = utcnow()
     db.flush()
-

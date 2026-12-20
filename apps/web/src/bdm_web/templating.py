@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 from datetime import datetime
+from functools import lru_cache
+from hashlib import md5
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +65,26 @@ templates.env.filters["size"] = _format_size
 templates.env.filters["remaining"] = _format_duration
 templates.env.globals["app_version"] = __version__
 templates.env.globals["app_name"] = "百度网盘管理控制台"
+
+
+@lru_cache(maxsize=64)
+def _static_fingerprint(path_str: str, mtime_ns: int, size: int) -> str:
+    """根据文件内容生成稳定指纹，用于静态资源 URL 版本化。"""
+    path = Path(path_str)
+    digest = md5(path.read_bytes(), usedforsecurity=False).hexdigest()
+    return digest[:12]
+
+
+def static_asset(relative_path: str) -> str:
+    """返回带版本参数的静态资源 URL，避免浏览器误用旧缓存。"""
+    normalized = relative_path.lstrip("/")
+    asset_path = STATIC_DIR / normalized
+    stat = asset_path.stat()
+    version = _static_fingerprint(str(asset_path), stat.st_mtime_ns, stat.st_size)
+    return f"/static/{normalized}?v={version}"
+
+
+templates.env.globals["static_asset"] = static_asset
 
 
 def render(

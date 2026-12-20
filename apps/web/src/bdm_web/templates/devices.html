@@ -9,10 +9,12 @@
     <h2 class="card-title">设备列表</h2>
     <div class="actions">
       <button type="button" class="btn" id="create-device-btn">创建设备</button>
-      <form method="post" action="/devices/revoke-all" class="inline-form"
-            onsubmit="return confirm('确认撤销全部设备？该操作会触发一次百度 Token 轮换。');">
+      <form method="post" action="/devices/revoke-all" class="inline-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit" class="btn btn-danger">撤销全部设备</button>
+        <button type="button" class="btn btn-danger"
+                data-confirm-title="确认撤销全部设备"
+                data-confirm-submit-label="确认撤销"
+                data-confirm-message="撤销后，这些设备的 API Key 会立即失效，并被阻止继续获取新的百度 Token；但百度侧旧 Access Token 不会立即失效。&#10;&#10;若为 Token 泄露处置，请随后前往百度网盘「设置 -> 帐号管理 -> 授权管理」解除当前应用授权，并在本系统重新授权。">撤销全部设备</button>
       </form>
     </div>
   </div>
@@ -68,10 +70,12 @@
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <button type="submit" class="btn btn-sm">轮换 Key</button>
           </form>
-          <form method="post" action="/devices/{{ device.id }}/revoke" class="inline-form"
-                onsubmit="return confirm('确认撤销该设备？将立即失效其 API Key 并触发百度 Token 轮换。');">
+          <form method="post" action="/devices/{{ device.id }}/revoke" class="inline-form">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button type="submit" class="btn btn-sm btn-danger">撤销</button>
+            <button type="button" class="btn btn-sm btn-danger"
+                    data-confirm-title="确认撤销设备"
+                    data-confirm-submit-label="确认撤销"
+                    data-confirm-message="撤销后，该设备的 API Key 会立即失效，并被阻止继续获取新的百度 Token；但百度侧旧 Access Token 不会立即失效。&#10;&#10;若为 Token 泄露处置，请随后前往百度网盘「设置 -> 帐号管理 -> 授权管理」解除当前应用授权，并在本系统重新授权。">撤销</button>
           </form>
           {% endif %}
         </td>
@@ -84,5 +88,5 @@
   {% endif %}
 </section>
 
-<script src="/static/app.js" defer></script>
+<script src="{{ static_asset('app.js') }}" defer></script>
 {% endblock %}

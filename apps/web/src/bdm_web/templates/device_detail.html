@@ -37,15 +37,19 @@
   </form>
 
   <div class="actions">
-    <form method="post" action="/devices/{{ device.id }}/rotate" class="inline-form"
-          onsubmit="return confirm('确认轮换 API Key？旧 Key 将立即失效。');">
+    <form method="post" action="/devices/{{ device.id }}/rotate" class="inline-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="btn">轮换 API Key</button>
+      <button type="button" class="btn"
+              data-confirm-title="确认轮换 API Key"
+              data-confirm-submit-label="确认轮换"
+              data-confirm-message="旧 Key 会立即失效，但这不会让百度侧旧 Access Token 立即失效。&#10;&#10;若为 Token 泄露处置，请前往百度网盘「设置 -> 帐号管理 -> 授权管理」解除当前应用授权，并在本系统重新授权。">轮换 API Key</button>
     </form>
-    <form method="post" action="/devices/{{ device.id }}/revoke" class="inline-form"
-          onsubmit="return confirm('确认撤销该设备？将立即失效其 API Key 并触发百度 Token 轮换。');">
+    <form method="post" action="/devices/{{ device.id }}/revoke" class="inline-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <button type="submit" class="btn btn-danger">撤销设备</button>
+      <button type="button" class="btn btn-danger"
+              data-confirm-title="确认撤销设备"
+              data-confirm-submit-label="确认撤销"
+              data-confirm-message="撤销后，该设备的 API Key 会立即失效，并被阻止继续获取新的百度 Token；但百度侧旧 Access Token 不会立即失效。&#10;&#10;若为 Token 泄露处置，请随后前往百度网盘「设置 -> 帐号管理 -> 授权管理」解除当前应用授权，并在本系统重新授权。">撤销设备</button>
     </form>
   </div>
 </section>
@@ -90,4 +94,6 @@
   <p class="muted">暂无 API Key 记录。</p>
   {% endif %}
 </section>
+
+<script src="{{ static_asset('app.js') }}" defer></script>
 {% endblock %}

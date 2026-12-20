@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class LoginRequest(BaseModel):
@@ -59,8 +59,18 @@ class CreateS3BucketRequest(BaseModel):
 class CreateS3CredentialRequest(BaseModel):
     """创建 S3 凭据请求。"""
 
-    name: str = Field(default="", max_length=128)
+    name: str = Field(min_length=1, max_length=128)
     buckets: list[str] = Field(default_factory=list)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _normalize_name(cls, value: object) -> object:
+        """去除首尾空白并拒绝空名称。"""
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                raise ValueError("凭据名称不能为空")
+        return value
 
 
 class S3AuthContextRequest(BaseModel):
