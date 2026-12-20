@@ -143,7 +143,7 @@ wheels = [
 
 [[package]]
 name = "baidupan-manager"
-version = "0.2.5"
+version = "0.2.6"
 source = { virtual = "." }
 
 [package.dev-dependencies]
@@ -168,7 +168,7 @@ dev = [
 
 [[package]]
 name = "bdm-baidu"
-version = "0.2.5"
+version = "0.2.6"
 source = { editable = "packages/baidu_sdk" }
 dependencies = [
     { name = "bdm-core" },
@@ -185,7 +185,7 @@ requires-dist = [
 
 [[package]]
 name = "bdm-cli"
-version = "0.2.5"
+version = "0.2.6"
 source = { editable = "apps/cli" }
 dependencies = [
     { name = "bdm-baidu" },
@@ -214,7 +214,7 @@ requires-dist = [
 
 [[package]]
 name = "bdm-core"
-version = "0.2.5"
+version = "0.2.6"
 source = { editable = "packages/core" }
 dependencies = [
     { name = "argon2-cffi" },
@@ -233,7 +233,7 @@ requires-dist = [
 
 [[package]]
 name = "bdm-web"
-version = "0.2.5"
+version = "0.2.6"
 source = { editable = "apps/web" }
 dependencies = [
     { name = "apscheduler" },
