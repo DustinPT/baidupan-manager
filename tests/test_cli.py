@@ -50,17 +50,24 @@ def test_store_roundtrip_and_active_server(tmp_path: Path) -> None:
     assert store.active_server() == "https://a.example"
     assert store.list_servers() == ["https://a.example"]
 
-    # 保存第二个服务后活动服务切换，且列表保持去重顺序
+    # 保存第二个服务后活动服务切换，且旧服务会被清理
     store.save(Credentials(server="https://b.example", api_key="bdmk_2"))
     assert store.active_server() == "https://b.example"
-    assert store.list_servers() == ["https://a.example", "https://b.example"]
+    assert store.list_servers() == ["https://b.example"]
+    assert store.load("https://a.example") is None
 
-    # 覆盖同一服务不重复登记
+    # 再次切回原服务时，仍然只保留当前这一条
     store.save(Credentials(server="https://a.example", api_key="bdmk_1b"))
-    assert store.list_servers() == ["https://a.example", "https://b.example"]
-    loaded_a = store.load("https://a.example")
+    assert store.active_server() == "https://a.example"
+    assert store.list_servers() == ["https://a.example"]
+    loaded_a = store.load()
     assert loaded_a is not None
     assert loaded_a.api_key == "bdmk_1b"
+
+    credentials_file = json.loads(_credentials_file(config_dir).read_text(encoding="utf-8"))
+    assert list(credentials_file.keys()) == ["payload"]
+    assert isinstance(credentials_file["payload"], str)
+    assert "https://a.example" not in credentials_file["payload"]
 
 
 def test_store_clear_removes_credentials(tmp_path: Path) -> None:
@@ -70,21 +77,17 @@ def test_store_clear_removes_credentials(tmp_path: Path) -> None:
     assert store.clear("https://a.example") is True
     assert store.load("https://a.example") is None
     assert store.active_server() == ""
+    assert (store.config_dir / "credentials.json").exists() is False
     # 再次清除已不存在的记录返回 False
     assert store.clear("https://a.example") is False
 
 
-def test_store_list_servers_reads_from_credentials_file_when_state_missing(tmp_path: Path) -> None:
+def test_store_active_server_reads_from_credentials_file(tmp_path: Path) -> None:
     store = _file_store(tmp_path / "cfg")
-    store._write_json_secure(
-        _credentials_file(store.config_dir),
-        {
-            "https://b.example": "opaque-b",
-            "https://a.example": "opaque-a",
-        },
-    )
+    store.save(Credentials(server="https://a.example", api_key="bdmk_test"))
 
-    assert store.list_servers() == ["https://a.example", "https://b.example"]
+    assert store.active_server() == "https://a.example"
+    assert store.list_servers() == ["https://a.example"]
 
 
 def test_store_encrypts_sensitive_values_at_rest(tmp_path: Path) -> None:
@@ -110,24 +113,22 @@ def test_store_encrypts_sensitive_values_at_rest(tmp_path: Path) -> None:
     assert loaded.access_token == "tok-secret"
 
 
-def test_store_load_migrates_legacy_plaintext_value(tmp_path: Path) -> None:
+def test_store_load_returns_none_for_other_server(tmp_path: Path) -> None:
+    store = _file_store(tmp_path / "cfg")
+    store.save(Credentials(server="https://a.example", api_key="bdmk_plain"))
+
+    assert store.load("https://b.example") is None
+
+
+def test_store_save_removes_legacy_state_file(tmp_path: Path) -> None:
     config_dir = tmp_path / "cfg"
     store = _file_store(config_dir)
-    legacy = Credentials(
-        server="https://a.example",
-        api_key="bdmk_plain",
-        access_token="tok-plain",
-    ).to_json()
-    store._write_json_secure(_credentials_file(config_dir), {"https://a.example": legacy})
-    store._write_state({"active": "https://a.example", "servers": ["https://a.example"]})
+    state_file = config_dir / "state.json"
+    store._write_json_secure(state_file, {"active": "https://old.example"})
 
-    loaded = store.load()
-    assert loaded is not None
-    assert loaded.api_key == "bdmk_plain"
+    store.save(Credentials(server="https://a.example", api_key="bdmk_1"))
 
-    migrated = _credentials_file(config_dir).read_text(encoding="utf-8")
-    assert "bdmk_plain" not in migrated
-    assert "tok-plain" not in migrated
+    assert state_file.exists() is False
 
 
 @pytest.mark.skipif(os.name != "posix", reason="文件权限断言仅在 POSIX 平台有效")
@@ -138,7 +139,6 @@ def test_store_file_permissions_are_restricted(tmp_path: Path) -> None:
 
     assert stat.S_IMODE(config_dir.stat().st_mode) == 0o700
     assert stat.S_IMODE((config_dir / "credentials.json").stat().st_mode) == 0o600
-    assert stat.S_IMODE((config_dir / "state.json").stat().st_mode) == 0o600
     assert stat.S_IMODE((config_dir / "encryption_key").stat().st_mode) == 0o600
 
 

@@ -4,13 +4,12 @@
 
 - 配置目录权限固定为 ``0700``
 - 加密密钥文件权限固定为 ``0600``
-- 凭证文件与状态文件权限固定为 ``0600``
+- 凭证文件权限固定为 ``0600``
 - 保存位置位于系统用户配置目录，绝不落在项目目录或版本控制目录中
 
-敏感凭证内容使用 Fernet 加密后写入 ``credentials.json``；加密密钥独立保存在
-同一配置目录下的 ``encryption_key`` 文件中。凭证按 Web 服务地址区分，本地另有
-非敏感的 ``state.json`` 记录当前活动服务与已知服务列表。Access Token 采用安全
-覆盖方式更新，并支持本地清除。
+本地仅保留当前登录服务的一条凭证记录。敏感内容使用 Fernet 加密后整体写入
+``credentials.json``，加密密钥独立保存在同目录下的 ``encryption_key`` 文件中。
+Access Token 采用安全覆盖方式更新，并支持本地清除。
 """
 
 from __future__ import annotations
@@ -20,7 +19,6 @@ import json
 import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
 
 from platformdirs import user_config_dir
 
@@ -28,8 +26,8 @@ from bdm_cli.errors import CliError
 from bdm_core.crypto import CredentialCipher, generate_key
 
 _CREDENTIALS_FILE = "credentials.json"
-_STATE_FILE = "state.json"
 _KEY_FILE = "encryption_key"
+_CREDENTIALS_PAYLOAD_FIELD = "payload"
 
 # 自动化/CI 场景下允许通过环境变量覆盖配置目录（需求 4.4「支持非交互式自动化环境」）
 CONFIG_DIR_ENV = "BDM_CLI_CONFIG_DIR"
@@ -96,7 +94,6 @@ class CredentialStore:
         resolved = Path(config_dir) if config_dir is not None else _env_config_dir()
         self._dir: Path = resolved if resolved is not None else Path(user_config_dir("bdm"))
         self._credentials_file = self._dir / _CREDENTIALS_FILE
-        self._state_file = self._dir / _STATE_FILE
         self._key_file = self._dir / _KEY_FILE
         self._cipher: CredentialCipher | None = None
 
@@ -112,105 +109,85 @@ class CredentialStore:
 
     # ---------- 读取 ----------
     def load(self, server: str | None = None) -> Credentials | None:
-        """加载指定服务的凭证；未指定时使用当前活动服务。"""
-        target = server or self.active_server()
-        if not target:
-            return None
-        raw = self._read_secret(target)
+        """加载当前凭证；若指定服务地址，则仅在匹配时返回。"""
+        raw = self._read_secret()
         if not raw:
             return None
-        return Credentials.from_json(raw)
+        credentials = Credentials.from_json(raw)
+        if server and credentials.server != server:
+            return None
+        return credentials
 
     def active_server(self) -> str:
         """返回当前活动的 Web 服务地址。"""
-        return str(self._read_state().get("active") or "")
+        credentials = self.load()
+        return credentials.server if credentials is not None else ""
 
     def list_servers(self) -> list[str]:
-        """返回已保存凭证的服务地址列表。"""
-        state = self._read_state()
-        servers = [str(s) for s in state.get("servers") or []]
-        if servers:
-            return servers
-        return sorted(self._read_file_map().keys())
+        """返回当前已保存的服务地址列表。"""
+        credentials = self.load()
+        return [credentials.server] if credentials is not None else []
 
     # ---------- 写入 ----------
     def save(self, credentials: Credentials) -> None:
-        """保存或安全覆盖凭证，并将该服务设为活动服务。"""
-        self._write_secret(credentials.server, credentials.to_json())
-        state = self._read_state()
-        servers = list(dict.fromkeys([*(state.get("servers") or []), credentials.server]))
-        self._write_state({"active": credentials.server, "servers": servers})
+        """保存当前凭证，并移除废弃的状态文件。"""
+        self._write_secret(credentials.to_json())
+        self._delete_legacy_state_file()
 
     def clear(self, server: str | None = None) -> bool:
         """清除指定服务的本地凭证，返回是否确实清除了记录。"""
-        target = server or self.active_server()
-        if not target:
+        credentials = self.load()
+        if credentials is None:
             return False
-        removed = self._delete_secret(target)
-        state = self._read_state()
-        servers = [s for s in state.get("servers") or [] if s != target]
-        active = "" if state.get("active") == target else str(state.get("active") or "")
-        if not active and servers:
-            active = servers[0]
-        self._write_state({"active": active, "servers": servers})
+        if server and credentials.server != server:
+            return False
+        removed = self._delete_secret()
+        self._delete_legacy_state_file()
         return removed
 
-    def _read_secret(self, server: str) -> str | None:
-        raw = self._read_file_map().get(server)
-        if not raw:
+    def _read_secret(self) -> str | None:
+        payload = self._read_payload()
+        if not payload:
             return None
-        if self._looks_like_legacy_plaintext(raw):
-            try:
-                # 兼容早期明文文件格式，并在读取时自动迁移为密文。
-                Credentials.from_json(raw)
-                self._write_secret(server, raw)
-                return raw
-            except Exception as exc:  # noqa: BLE001 - 本地文件损坏时统一报错
-                raise CliError("本地凭证文件损坏，请重新执行 bdm-cli login") from exc
         try:
-            return self._get_cipher().decrypt(raw)
+            return self._get_cipher().decrypt(payload)
         except Exception as exc:  # noqa: BLE001 - 统一转换为面向用户的本地错误
             raise CliError("本地凭证解密失败，请重新执行 bdm-cli login") from exc
 
-    def _write_secret(self, server: str, value: str) -> None:
-        mapping = self._read_file_map()
+    def _write_secret(self, value: str) -> None:
         try:
-            mapping[server] = self._get_cipher().encrypt(value)
+            encrypted = self._get_cipher().encrypt(value)
         except Exception as exc:  # noqa: BLE001 - 统一转换为面向用户的本地错误
             raise CliError("无法写入本地加密凭证，请检查配置目录权限") from exc
-        self._write_json_secure(self._credentials_file, mapping)
+        self._write_json_secure(
+            self._credentials_file,
+            {_CREDENTIALS_PAYLOAD_FIELD: encrypted},
+        )
 
-    def _delete_secret(self, server: str) -> bool:
-        mapping = self._read_file_map()
-        if server not in mapping:
+    def _delete_secret(self) -> bool:
+        if not self._credentials_file.exists():
             return False
-        del mapping[server]
-        self._write_json_secure(self._credentials_file, mapping)
+        self._credentials_file.unlink()
         return True
 
     # ---------- 文件后端 ----------
-    def _read_file_map(self) -> dict[str, str]:
+    def _read_payload(self) -> str:
         if not self._credentials_file.exists():
-            return {}
+            return ""
         try:
             data = json.loads(self._credentials_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {}
+            return ""
         if not isinstance(data, dict):
-            return {}
-        return {str(k): str(v) for k, v in data.items()}
+            return ""
+        payload = data.get(_CREDENTIALS_PAYLOAD_FIELD)
+        return payload if isinstance(payload, str) else ""
 
-    def _read_state(self) -> dict[str, Any]:
-        if not self._state_file.exists():
-            return {}
-        try:
-            data = json.loads(self._state_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        return data if isinstance(data, dict) else {}
-
-    def _write_state(self, state: dict[str, Any]) -> None:
-        self._write_json_secure(self._state_file, state)
+    def _delete_legacy_state_file(self) -> None:
+        """删除废弃的状态文件，避免目录中残留无效配置。"""
+        legacy = self._dir / "state.json"
+        with contextlib.suppress(OSError):
+            legacy.unlink()
 
     def _get_cipher(self) -> CredentialCipher:
         """懒加载本地凭证加解密器。"""
@@ -245,10 +222,6 @@ class CredentialStore:
         tmp.replace(path)
         with contextlib.suppress(OSError):  # pragma: no cover - 非 POSIX 环境
             os.chmod(path, 0o600)
-
-    def _looks_like_legacy_plaintext(self, value: str) -> bool:
-        """判断文件项是否仍是旧版明文 JSON。"""
-        return value.lstrip().startswith("{")
 
     def _write_json_secure(self, path: Path, payload: object) -> None:
         """以仅当前用户可读写的方式写入 JSON 文件。"""
