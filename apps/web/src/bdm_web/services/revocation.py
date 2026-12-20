@@ -87,7 +87,8 @@ def revoke_device(
         message = (
             f"设备 {device_name} 已撤销，但百度 Token 轮换未完成（{rotation.message}）。"
             "该设备已无法再获取新 Token，请关注告警并稍后重试轮换。"
-            "这不会让百度侧旧 Access Token 立即失效。若怀疑旧 Access Token 泄露，请按百度官方建议前往百度网盘"
+            "这不会让百度侧旧 Access Token 立即失效。"
+            "若怀疑旧 Access Token 泄露，请按百度官方建议前往百度网盘"
             "「设置 -> 帐号管理 -> 授权管理」解除当前应用授权，再重新授权。"
         )
     return RevokeOutcome(ok=True, rotation_ok=rotation.ok, message=message)
@@ -137,7 +138,8 @@ def revoke_all_devices(
         message = (
             f"已撤销全部 {len(device_ids)} 台设备，但百度 Token 轮换未完成"
             f"（{rotation.message}），请关注告警并稍后重试轮换。"
-            "这不会让百度侧旧 Access Token 立即失效。若怀疑旧 Access Token 泄露，请按百度官方建议前往百度网盘"
+            "这不会让百度侧旧 Access Token 立即失效。"
+            "若怀疑旧 Access Token 泄露，请按百度官方建议前往百度网盘"
             "「设置 -> 帐号管理 -> 授权管理」解除当前应用授权，再重新授权。"
         )
     return RevokeOutcome(ok=True, rotation_ok=rotation.ok, message=message)

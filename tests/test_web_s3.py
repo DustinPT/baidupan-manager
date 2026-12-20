@@ -231,13 +231,18 @@ def test_s3_page_rejects_blank_credential_name(settings: Settings) -> None:
 
         resp = client.post(
             "/s3/credentials/create",
-            data={"name": "   ", "buckets": "", "csrf_token": page.text.split('name="csrf_token" value="')[1].split('"', 1)[0]},
+            data={
+                "name": "   ",
+                "buckets": "",
+                "csrf_token": page.text.split('name="csrf_token" value="')[1].split('"', 1)[0],
+            },
             follow_redirects=False,
         )
         assert resp.status_code == 303
-        assert "error=%E5%87%AD%E6%8D%AE%E5%90%8D%E7%A7%B0%E4%B8%8D%E8%83%BD%E4%B8%BA%E7%A9%BA" in resp.headers[
-            "location"
-        ]
+        assert (
+            "error=%E5%87%AD%E6%8D%AE%E5%90%8D%E7%A7%B0%E4%B8%8D%E8%83%BD%E4%B8%BA%E7%A9%BA"
+            in resp.headers["location"]
+        )
 
 
 # --------------------------------------------------------------------------

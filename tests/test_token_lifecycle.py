@@ -208,7 +208,7 @@ def test_security_boundary_defaults_to_degraded(settings: Settings) -> None:
         assert state.status == SecurityBoundary.UNVERIFIED.value
         assert state.degraded is True
         assert state.confirmed is False
-        assert "阻止该设备获取新的 Token" in state.notice
+        assert "阻止设备获取新的 Token" in state.notice
 
         updated = security_boundary.set_state(
             db, status=SecurityBoundary.CONFIRMED, notes="真实环境验证通过"
