@@ -6,13 +6,16 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session as OrmSession
 
 from bdm_web.context import get_request_id
 from bdm_web.enums import ActorType, AuditEvent, AuditResult
 from bdm_web.models import AuditLog
+from bdm_web.pagination import DEFAULT_PAGE_SIZE, Page, paginate
 
 # 审计明细中禁止出现的敏感字段名
 _FORBIDDEN_DETAIL_KEYS = {
@@ -70,3 +73,34 @@ def record(
     db.add(entry)
     db.flush()
     return entry
+
+
+def list_logs_page(
+    db: OrmSession,
+    *,
+    event_type: str = "",
+    result: str = "",
+    start: date | None = None,
+    end: date | None = None,
+    page: int = 1,
+    page_size: int = DEFAULT_PAGE_SIZE,
+) -> tuple[list[AuditLog], Page]:
+    """按条件分页查询审计日志（时间倒序）。
+
+    :param event_type: 事件类型筛选；空值表示不限。
+    :param result: 结果筛选（success/failure）；空值表示不限。
+    :param start: 起始日期（含当天 ``00:00``）。
+    :param end: 结束日期（含当天 ``23:59:59``）。
+    """
+    stmt = select(AuditLog).order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+    if event_type:
+        stmt = stmt.where(AuditLog.event_type == event_type)
+    if result:
+        stmt = stmt.where(AuditLog.result == result)
+    if start is not None:
+        stmt = stmt.where(AuditLog.created_at >= datetime.combine(start, time.min))
+    if end is not None:
+        # 结束日期按当天 24:00 处理，保证包含结束日全天
+        next_day = datetime.combine(end + timedelta(days=1), time.min)
+        stmt = stmt.where(AuditLog.created_at < next_day)
+    return paginate(db, stmt, page=page, page_size=page_size)

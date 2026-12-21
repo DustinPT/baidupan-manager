@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_pagination.html" import render_pagination %}
 {% block title %}S3 网关 - {{ app_name }}{% endblock %}
 
 {% block content %}
@@ -75,6 +76,8 @@
   {% else %}
   <p class="muted">暂无 Bucket。点击「创建 Bucket」新增第一个。</p>
   {% endif %}
+
+  {{ render_pagination(bucket_pager, param="bucket_page", query=bucket_page_query) }}
 </section>
 
 <section class="card">
@@ -153,6 +156,8 @@
   {% else %}
   <p class="muted">暂无 S3 凭据。点击「创建凭据」生成第一组 Access Key / Secret Key。</p>
   {% endif %}
+
+  {{ render_pagination(cred_pager, param="cred_page", query=cred_page_query) }}
 </section>
 
 <script src="{{ static_asset('app.js') }}" defer></script>

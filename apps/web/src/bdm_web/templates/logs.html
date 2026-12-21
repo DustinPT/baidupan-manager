@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_pagination.html" import render_pagination %}
 {% block title %}系统日志 - {{ app_name }}{% endblock %}
 
 {% block content %}
@@ -36,7 +37,7 @@
       <button type="submit" class="btn">筛选</button>
     </form>
   </div>
-  <p class="muted small">时间按 UTC 日期筛选（与列表时间一致），最多展示最近 200 条记录。</p>
+  <p class="muted small">时间按 UTC 日期筛选（与列表时间一致）。</p>
 
   {% if logs %}
   <table class="table">
@@ -71,5 +72,7 @@
   {% else %}
   <p class="muted">暂无符合条件的日志记录。</p>
   {% endif %}
+
+  {{ render_pagination(pager, param="page", query=pager_query) }}
 </section>
 {% endblock %}

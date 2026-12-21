@@ -23,6 +23,7 @@ from bdm_core.errors import ApiCode, BdmError
 from bdm_core.timeutil import utcnow
 from bdm_web.enums import S3CredentialStatus
 from bdm_web.models import S3Bucket, S3Credential
+from bdm_web.pagination import DEFAULT_PAGE_SIZE, Page, paginate
 
 # Bucket 名规则：小写字母、数字、连字符与点，3–63 字符，首尾为字母或数字。
 # 该名称会作为百度目录名使用，因此额外禁止以点开头/结尾，避免生成隐藏目录。
@@ -73,6 +74,20 @@ def list_buckets(db: OrmSession, *, only_enabled: bool = False) -> list[S3Bucket
     if only_enabled:
         query = query.where(S3Bucket.enabled.is_(True))
     return list(db.scalars(query))
+
+
+def list_buckets_page(
+    db: OrmSession,
+    *,
+    page: int = 1,
+    page_size: int = DEFAULT_PAGE_SIZE,
+    only_enabled: bool = False,
+) -> tuple[list[S3Bucket], Page]:
+    """分页返回 Bucket 列表（按名称排序），可选只返回已启用项。"""
+    stmt = select(S3Bucket).order_by(S3Bucket.name)
+    if only_enabled:
+        stmt = stmt.where(S3Bucket.enabled.is_(True))
+    return paginate(db, stmt, page=page, page_size=page_size)
 
 
 def get_bucket(db: OrmSession, name: str) -> S3Bucket | None:
@@ -157,6 +172,14 @@ def generate_credential(
 def list_credentials(db: OrmSession) -> list[S3Credential]:
     """返回全部 S3 凭据（按创建时间倒序）。"""
     return list(db.scalars(select(S3Credential).order_by(S3Credential.id.desc())))
+
+
+def list_credentials_page(
+    db: OrmSession, *, page: int = 1, page_size: int = DEFAULT_PAGE_SIZE
+) -> tuple[list[S3Credential], Page]:
+    """分页返回 S3 凭据（按创建时间倒序）。"""
+    stmt = select(S3Credential).order_by(S3Credential.id.desc())
+    return paginate(db, stmt, page=page, page_size=page_size)
 
 
 def get_credential_by_access_key(db: OrmSession, access_key: str) -> S3Credential | None:

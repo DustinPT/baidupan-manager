@@ -72,12 +72,16 @@ def _s3_context(
     admin: AdminUser,
     session: WebSession,
     *,
+    bucket_page: int = 1,
+    cred_page: int = 1,
     new_secret: str = "",
     new_access_key: str = "",
     message: str = "",
     error: str = "",
 ) -> dict:
     """构造 S3 管理页面上下文。"""
+    bucket_list, bucket_pager = s3.list_buckets_page(db, page=bucket_page)
+    credential_list, cred_pager = s3.list_credentials_page(db, page=cred_page)
     context: dict = {
         "current_admin": admin.username,
         "csrf_token": session.csrf_token,
@@ -91,7 +95,7 @@ def _s3_context(
                 "note": bucket.note,
                 "root_path": s3.bucket_root_path(settings.baidu_app_name, bucket.name),
             }
-            for bucket in s3.list_buckets(db)
+            for bucket in bucket_list
         ],
         "credentials": [
             {
@@ -103,8 +107,13 @@ def _s3_context(
                 "last_used_at": credential.last_used_at,
                 "last_used_ip": credential.last_used_ip,
             }
-            for credential in s3.list_credentials(db)
+            for credential in credential_list
         ],
+        "bucket_pager": bucket_pager,
+        "cred_pager": cred_pager,
+        # 翻页链接保留另一分页控件当前所在页码
+        "bucket_page_query": {"cred_page": cred_page} if cred_page > 1 else {},
+        "cred_page_query": {"bucket_page": bucket_page} if bucket_page > 1 else {},
     }
     if new_secret:
         context["new_secret"] = new_secret
@@ -127,13 +136,24 @@ def s3_page(
     settings: SettingsDep,
     message: str = "",
     error: str = "",
+    bucket_page: int = 1,
+    cred_page: int = 1,
 ) -> object:
     """S3 网关管理页面。"""
     resolved = _page_session(request, db, sessions)
     if resolved is None:
         return RedirectResponse("/login", status_code=303)
     admin, session = resolved
-    context = _s3_context(db, settings, admin, session, message=message, error=error)
+    context = _s3_context(
+        db,
+        settings,
+        admin,
+        session,
+        bucket_page=bucket_page,
+        cred_page=cred_page,
+        message=message,
+        error=error,
+    )
     return render(request, "s3.html", context)
 
 

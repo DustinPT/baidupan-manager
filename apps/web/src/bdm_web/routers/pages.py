@@ -6,17 +6,16 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import date
 
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
 
 from bdm_core.errors import BdmError
 from bdm_web.deps import DbSession, SessionsDep, resolve_session
 from bdm_web.enums import AUDIT_EVENT_LABELS, ActorType, AuditEvent, AuditResult
 from bdm_web.middleware import client_ip
-from bdm_web.models import AdminUser, AuditLog, WebSession
+from bdm_web.models import AdminUser, WebSession
 from bdm_web.services import admin_auth, audit, security_boundary
 from bdm_web.services.overview import build_overview
 from bdm_web.templating import render
@@ -94,36 +93,38 @@ def logs_page(
     result: str = "",
     start: str = "",
     end: str = "",
+    page: int = 1,
 ) -> object:
-    """系统日志页面（需求 13.4：支持按时间、类型、状态筛选）。"""
+    """系统日志页面（需求 13.4：支持按时间、类型、状态筛选，分页展示）。"""
     resolved = _page_session(request, db, sessions)
     if resolved is None:
         return RedirectResponse("/login", status_code=303)
     admin, session = resolved
 
-    query = select(AuditLog).order_by(AuditLog.created_at.desc()).limit(200)
-    if event_type:
-        query = query.where(AuditLog.event_type == event_type)
-    if result:
-        query = query.where(AuditLog.result == result)
-    begin = _parse_date(start)
-    if begin is not None:
-        query = query.where(AuditLog.created_at >= datetime.combine(begin, time.min))
-    finish = _parse_date(end)
-    if finish is not None:
-        # 结束日期按当天 24:00 处理，保证包含结束日全天
-        next_day = datetime.combine(finish + timedelta(days=1), time.min)
-        query = query.where(AuditLog.created_at < next_day)
-    logs = list(db.scalars(query))
+    logs, pager = audit.list_logs_page(
+        db,
+        event_type=event_type,
+        result=result,
+        start=_parse_date(start),
+        end=_parse_date(end),
+        page=page,
+    )
 
     context = _base_context(admin, session, "logs")
     context["logs"] = logs
+    context["pager"] = pager
     context["event_types"] = list(AUDIT_EVENT_LABELS.items())
     context["filters"] = {
         "event_type": event_type,
         "result": result,
         "start": start,
         "end": end,
+    }
+    # 翻页链接需保留当前筛选条件（忽略空值）
+    context["pager_query"] = {
+        key: value
+        for key, value in context["filters"].items()
+        if value
     }
     return render(request, "logs.html", context)
 

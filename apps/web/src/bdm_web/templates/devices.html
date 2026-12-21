@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_pagination.html" import render_pagination %}
 {% block title %}CLI 设备 - {{ app_name }}{% endblock %}
 
 {% block content %}
@@ -86,6 +87,8 @@
   {% else %}
   <p class="muted">暂无 CLI 设备。点击「创建设备」生成第一个 API Key。</p>
   {% endif %}
+
+  {{ render_pagination(pager, param="page", query=pager_query) }}
 </section>
 
 <script src="{{ static_asset('app.js') }}" defer></script>

@@ -83,13 +83,17 @@ def _devices_context(
     admin: AdminUser,
     session: WebSession,
     *,
+    page: int = 1,
     new_api_key: str = "",
     message: str = "",
     error: str = "",
 ) -> dict:
     """构造设备列表页面上下文。"""
     context = _base_context(admin, session)
-    context["devices"] = devices.list_devices(db)
+    device_list, pager = devices.list_devices_page(db, page=page)
+    context["devices"] = device_list
+    context["pager"] = pager
+    context["pager_query"] = {}
     context["server_url"] = settings.public_base_url
     if new_api_key:
         context["new_api_key"] = new_api_key
@@ -112,13 +116,16 @@ def devices_page(
     message: str = "",
     warning: str = "",
     error: str = "",
+    page: int = 1,
 ) -> object:
     """CLI 设备管理页面。"""
     resolved = _page_session(request, db, sessions)
     if resolved is None:
         return RedirectResponse("/login", status_code=303)
     admin, session = resolved
-    context = _devices_context(db, settings, admin, session, message=message, error=error)
+    context = _devices_context(
+        db, settings, admin, session, page=page, message=message, error=error
+    )
     if warning:
         context["warning"] = warning
     return render(request, "devices.html", context)

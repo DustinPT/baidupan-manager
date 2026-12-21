@@ -164,6 +164,34 @@ input:focus, select:focus { outline: 2px solid #bfdbfe; border-color: var(--prim
 .table th { color: var(--muted); font-weight: 500; font-size: 13px; background: #fafbfc; }
 .table tr:last-child td { border-bottom: none; }
 
+/* ---------- 分页 ---------- */
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.pagination-pages { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.page-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--text);
+  font-size: 13px;
+}
+.page-link:hover { background: var(--bg); text-decoration: none; }
+.page-link.current { background: var(--primary); border-color: var(--primary); color: #fff; }
+.page-link.disabled { color: var(--muted); background: var(--bg); cursor: not-allowed; }
+.page-ellipsis { color: var(--muted); padding: 0 2px; }
+
 /* ---------- 键值列表 ---------- */
 .kv { display: grid; grid-template-columns: 200px 1fr; gap: 8px 16px; margin: 0; }
 .kv dt { color: var(--muted); }

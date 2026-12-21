@@ -21,6 +21,7 @@ from bdm_core.security import generate_api_key, generate_token, hash_api_key, ve
 from bdm_core.timeutil import seconds_from_now, utcnow
 from bdm_web.enums import ApiKeyStatus, DeviceStatus
 from bdm_web.models import CliApiKey, CliDevice
+from bdm_web.pagination import DEFAULT_PAGE_SIZE, Page, paginate
 
 # 设备唯一 ID 前缀，便于识别
 DEVICE_UID_PREFIX = "dev_"
@@ -53,6 +54,14 @@ def generate_device_uid() -> str:
 def list_devices(db: OrmSession) -> list[CliDevice]:
     """返回全部设备，按创建时间倒序。"""
     return list(db.scalars(select(CliDevice).order_by(CliDevice.created_at.desc())))
+
+
+def list_devices_page(
+    db: OrmSession, *, page: int = 1, page_size: int = DEFAULT_PAGE_SIZE
+) -> tuple[list[CliDevice], Page]:
+    """分页返回设备列表，按创建时间倒序。"""
+    stmt = select(CliDevice).order_by(CliDevice.created_at.desc(), CliDevice.id.desc())
+    return paginate(db, stmt, page=page, page_size=page_size)
 
 
 def get_device(db: OrmSession, device_id: int) -> CliDevice | None:

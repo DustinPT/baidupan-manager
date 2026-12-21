@@ -1,0 +1,32 @@
+{# 通用分页控件。用法：
+   {% from "_pagination.html" import render_pagination %}
+   {{ render_pagination(pager, param="page", query=filters) }}
+   pager 为 bdm_web.pagination.Page；param 为页码参数名；query 为需在翻页时保留的其它查询参数。 #}
+{% macro render_pagination(pager, param, query=none) %}
+{%- if pager.pages > 1 %}
+<nav class="pagination" aria-label="分页导航">
+  <span class="pagination-info muted small">共 {{ pager.total }} 条，第 {{ pager.page }} / {{ pager.pages }} 页</span>
+  <span class="pagination-pages">
+    {%- if pager.has_prev %}
+    <a class="page-link" href="?{{ param }}={{ pager.page - 1 }}{% if query %}&{{ query | urlencode }}{% endif %}">上一页</a>
+    {%- else %}
+    <span class="page-link disabled">上一页</span>
+    {%- endif %}
+    {%- for item in pager.window() %}
+      {%- if item is none %}
+    <span class="page-ellipsis">…</span>
+      {%- elif item == pager.page %}
+    <span class="page-link current">{{ item }}</span>
+      {%- else %}
+    <a class="page-link" href="?{{ param }}={{ item }}{% if query %}&{{ query | urlencode }}{% endif %}">{{ item }}</a>
+      {%- endif %}
+    {%- endfor %}
+    {%- if pager.has_next %}
+    <a class="page-link" href="?{{ param }}={{ pager.page + 1 }}{% if query %}&{{ query | urlencode }}{% endif %}">下一页</a>
+    {%- else %}
+    <span class="page-link disabled">下一页</span>
+    {%- endif %}
+  </span>
+</nav>
+{%- endif %}
+{% endmacro %}
