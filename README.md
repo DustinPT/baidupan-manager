@@ -226,11 +226,32 @@ CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）在推送 `main`、�
 
 ## 发版流程
 
-1. 更新 [CHANGELOG.md](CHANGELOG.md) 与各包版本号。
-2. 提交后打标签并推送：`git tag v0.1.0 && git push origin v0.1.0`。
-3. CI 在 `v*` 标签触发，校验静态检查与测试。
-4. PyPI 发布工作流会同步构建并发布 `bdm-core`、`bdm-baidu`、`bdm-cli`、`bdm-web` 四个包。
-5. 发布完成后，最终用户可直接使用 `uvx bdm-web` 与 `uvx bdm-cli ...` 运行。
+1. 运行发版辅助脚本，自动同步所有包版本号、内部依赖版本、`CHANGELOG.md` 新版本占位和 `uv.lock`：
+
+```bash
+uv run --script tools/bump_version.py --part patch
+```
+
+也可以显式指定版本号：
+
+```bash
+uv run --script tools/bump_version.py 0.3.0
+```
+
+脚本执行后会在 `CHANGELOG.md` 中插入新版本段落，请将其中的 `- 待补充` 替换为本次发布内容。
+
+2. 运行质量检查与测试：
+
+```bash
+uv run ruff check .
+uv run mypy apps packages
+uv run --all-packages pytest
+```
+
+3. 提交后打标签并推送：`git tag v0.1.0 && git push origin main && git push origin v0.1.0`。
+4. CI 在 `v*` 标签触发，校验静态检查与测试。
+5. PyPI 发布工作流会同步构建并发布 `bdm-core`、`bdm-baidu`、`bdm-cli`、`bdm-web` 四个包。
+6. 发布完成后，最终用户可直接使用 `uvx bdm-web` 与 `uvx bdm-cli ...` 运行。
 
 如需本地手工发布，可执行：
 
