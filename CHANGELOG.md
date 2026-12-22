@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+## [0.2.10] - 2026-12-22
+
+### 变更
+
+- **版本来源收口**：`bdm-web`、`bdm-cli` 与 `bdm-core` 的版本信息改为优先读取已安装包元数据，源码开发态回退到各自 `pyproject.toml`，避免重复维护 `version.py` 常量。
+- **发版流程自动化**：新增 `tools/bump_version.py`，可一键同步工作区版本号、内部依赖约束、`CHANGELOG.md` 新版本骨架与 `uv.lock`，并更新 README 发版流程说明。
+
 ## [0.2.9] - 2026-12-21
 
 ### 变更
