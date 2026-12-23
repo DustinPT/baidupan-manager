@@ -247,6 +247,25 @@ def test_client_network_error_maps_to_network_exit_code() -> None:
         api.close()
 
 
+def test_client_retries_transient_transport_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise httpx.ConnectError("temporary eof", request=request)
+        return httpx.Response(200, json={"success": True, "data": {"ok": 1}})
+
+    monkeypatch.setattr(client_module.time, "sleep", lambda _seconds: None)
+    api = _api(handler)
+    try:
+        assert api.device_status() == {"ok": 1}
+        assert attempts == 3
+    finally:
+        api.close()
+
+
 def test_api_key_sent_in_header_not_url() -> None:
     seen: dict[str, str] = {}
 

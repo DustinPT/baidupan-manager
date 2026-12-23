@@ -7,6 +7,7 @@ CLI 通过 ``X-API-Key`` 请求头调用 Web 服务的认证与 Token 接口。�
 
 from __future__ import annotations
 
+import time
 import uuid
 from typing import Any
 
@@ -15,6 +16,7 @@ import httpx
 from bdm_cli.errors import CliError
 from bdm_cli.version import __version__
 from bdm_core.errors import ApiCode, BdmError, ExitCode
+from bdm_core.logging import get_logger
 
 # 请求头
 API_KEY_HEADER = "X-API-Key"
@@ -26,6 +28,10 @@ PATH_DEVICE_REPORT = "/api/v1/cli/device/report"
 PATH_BAIDU_TOKEN = "/api/v1/cli/baidu-token"
 
 DEFAULT_TIMEOUT = 30.0
+DEFAULT_MAX_TRANSPORT_RETRIES = 2
+RETRY_BACKOFF_BASE_SECONDS = 0.3
+
+logger = get_logger("bdm_cli.client")
 
 
 def _exit_code_for_api(code: int) -> ExitCode:
@@ -51,10 +57,12 @@ class WebApiClient:
         *,
         api_key: str = "",
         timeout: float = DEFAULT_TIMEOUT,
+        max_transport_retries: int = DEFAULT_MAX_TRANSPORT_RETRIES,
         client: httpx.Client | None = None,
     ) -> None:
         self.server = server.rstrip("/")
         self._api_key = api_key
+        self._max_transport_retries = max(0, int(max_transport_retries))
         self._owns_client = client is None
         self._client = client or httpx.Client(timeout=timeout, follow_redirects=False)
         self._base_headers = {
@@ -79,15 +87,29 @@ class WebApiClient:
         if key:
             headers[API_KEY_HEADER] = key
         url = f"{self.server}{path}"
-        try:
-            response = self._client.request(
-                method, url, headers=headers, json=json, params=params
-            )
-        except httpx.HTTPError as exc:
-            raise CliError(
-                "无法连接 Web 服务，请检查服务地址与网络连接",
-                exit_code=ExitCode.NETWORK,
-            ) from exc
+        for attempt in range(self._max_transport_retries + 1):
+            try:
+                response = self._client.request(
+                    method, url, headers=headers, json=json, params=params
+                )
+                break
+            except httpx.TransportError as exc:
+                if attempt < self._max_transport_retries:
+                    logger.warning(
+                        "Web 请求将重试（第 %d/%d 次） %s %s，原因：%s: %s",
+                        attempt + 1,
+                        self._max_transport_retries,
+                        method,
+                        path,
+                        type(exc).__name__,
+                        exc,
+                    )
+                    time.sleep(_retry_delay_seconds(attempt))
+                    continue
+                raise CliError(
+                    "无法连接 Web 服务，请检查服务地址与网络连接",
+                    exit_code=ExitCode.NETWORK,
+                ) from exc
         return self._parse(response)
 
     def _parse(self, response: httpx.Response) -> Any:
@@ -156,3 +178,8 @@ class WebApiClient:
 
     def __exit__(self, *_exc: object) -> None:
         self.close()
+
+
+def _retry_delay_seconds(attempt: int) -> float:
+    """返回第 ``attempt`` 次重试前的退避时间。"""
+    return RETRY_BACKOFF_BASE_SECONDS * (2**attempt)
